@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CameraAlt
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
@@ -155,7 +155,7 @@ fun ShareActionSheet(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     ShareCircleItem(
-                        icon = Icons.Filled.Send,
+                        icon = Icons.AutoMirrored.Filled.Send,
                         label = "WhatsApp",
                         testTag = "share_whatsapp_button",
                         onClick = {
@@ -164,7 +164,7 @@ fun ShareActionSheet(
                         }
                     )
                     ShareCircleItem(
-                        icon = Icons.Filled.Send,
+                        icon = Icons.AutoMirrored.Filled.Send,
                         label = "Telegram",
                         testTag = "share_telegram_button",
                         onClick = {
@@ -775,6 +775,60 @@ fun DeleteConfirmDialog(
                 modifier = Modifier.testTag("cancel_delete_button")
             ) {
                 Text("Batal")
+            }
+        }
+    )
+}
+
+@Composable
+fun AllFilesAccessPromptDialog(
+    onEnableClick: () -> Unit,
+    onLaterClick: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onLaterClick,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(24.dp),
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        title = {
+            Text(
+                text = "Aktifkan Hapus Langsung?",
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Text(
+                text = "Izinkan Akses Semua File (All Files Access) agar kamu bisa langsung menghapus video tanpa popup izin sistem berulang kali. Kamu juga bisa mengaktifkannya kapan saja di menu Setting.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onEnableClick,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("all_files_prompt_enable_button")
+            ) {
+                Text("Aktifkan")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onLaterClick,
+                modifier = Modifier.testTag("all_files_prompt_later_button")
+            ) {
+                Text("Nanti Saja")
             }
         }
     )

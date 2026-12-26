@@ -45,7 +45,7 @@ fun formatFileSize(bytes: Long): String {
 
 fun formatDate(timestampMs: Long): String {
     if (timestampMs <= 0L) return "Tidak diketahui"
-    val formatter = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("id", "ID"))
+    val formatter = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
     return formatter.format(Date(timestampMs))
 }
 

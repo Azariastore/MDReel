@@ -70,6 +70,8 @@ data class MonoReelUiState(
     val pendingJumpVideoUri: String? = null,
     val lastPlayedVideoUri: String? = null,
     val lastPlayedIndex: Int = 0,
+    val feedResetToken: Int = 0,
+    val allFilesPromptShown: Boolean? = null,
     val videoPositions: Map<String, Long> = emptyMap(),
     val isLoadingDetail: Boolean = false,
     val activeDetail: VideoMetadataDetail? = null
@@ -90,7 +92,8 @@ private data class NavFilterState(
     val searchQuery: String = "",
     val pendingJumpVideoUri: String? = null,
     val lastPlayedVideoUri: String? = null,
-    val lastPlayedIndex: Int = 0
+    val lastPlayedIndex: Int = 0,
+    val feedResetToken: Int = 0
 )
 
 private data class PlaybackRuntimeState(
@@ -132,13 +135,17 @@ class MonoReelViewModel(
         combine(
             libraryRepository.linkedFoldersFlow,
             libraryRepository.interactionsFlow,
-            preferencesRepository.settingsFlow
-        ) { folders, interactions, settings -> Triple(folders, interactions, settings) },
+            preferencesRepository.settingsFlow,
+            preferencesRepository.allFilesPromptShownFlow
+        ) { folders, interactions, settings, promptShown ->
+            Pair(Triple(folders, interactions, settings), promptShown)
+        },
         scanState,
         navFilterState,
         playbackState,
         combine(detailLoading, activeDetail) { loading, detail -> loading to detail }
-    ) { (folders, interactions, settings), scan, nav, playback, (isLoadingDet, det) ->
+    ) { (coreData, promptShown), scan, nav, playback, (isLoadingDet, det) ->
+        val (folders, interactions, settings) = coreData
 
         // Hydrate playback defaults once from DataStore
         if (!playback.initializedFromPrefs) {
@@ -248,6 +255,8 @@ class MonoReelViewModel(
             pendingJumpVideoUri = nav.pendingJumpVideoUri,
             lastPlayedVideoUri = nav.lastPlayedVideoUri,
             lastPlayedIndex = nav.lastPlayedIndex,
+            feedResetToken = nav.feedResetToken,
+            allFilesPromptShown = promptShown,
             videoPositions = savedVideoPositions.toMap(),
             isLoadingDetail = isLoadingDet,
             activeDetail = det
@@ -267,7 +276,34 @@ class MonoReelViewModel(
     }
 
     fun selectFolder(folderName: String?) {
-        navFilterState.value = navFilterState.value.copy(selectedFolderName = folderName)
+        val current = navFilterState.value
+        if (current.selectedFolderName != folderName) {
+            savedVideoPositions.clear()
+            navFilterState.value = current.copy(
+                selectedFolderName = folderName,
+                pendingJumpVideoUri = null,
+                lastPlayedVideoUri = null,
+                lastPlayedIndex = 0,
+                feedResetToken = current.feedResetToken + 1
+            )
+        }
+    }
+
+    private fun resetFeedToStart() {
+        savedVideoPositions.clear()
+        val current = navFilterState.value
+        navFilterState.value = current.copy(
+            pendingJumpVideoUri = null,
+            lastPlayedVideoUri = null,
+            lastPlayedIndex = 0,
+            feedResetToken = current.feedResetToken + 1
+        )
+    }
+
+    fun markAllFilesPromptShown() {
+        viewModelScope.launch {
+            preferencesRepository.setAllFilesPromptShown(true)
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -619,10 +655,12 @@ class MonoReelViewModel(
     }
 
     fun setSortOrder(order: SortOrder) {
+        resetFeedToStart()
         viewModelScope.launch { preferencesRepository.setSortOrder(order) }
     }
 
     fun setDurationFilter(filter: DurationFilter) {
+        resetFeedToStart()
         viewModelScope.launch { preferencesRepository.setDurationFilter(filter) }
     }
 

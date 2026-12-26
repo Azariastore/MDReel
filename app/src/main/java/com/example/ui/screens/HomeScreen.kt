@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,8 +19,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -205,6 +203,18 @@ fun HomeScreen(
                     pageCount = { uiState.feedVideos.size }
                 )
 
+                // Jump back to first video only when resetToken increments while Home is already visible
+                var handledResetToken by remember { mutableIntStateOf(uiState.feedResetToken) }
+                LaunchedEffect(uiState.feedResetToken, uiState.feedVideos.size) {
+                    if (uiState.feedResetToken != handledResetToken) {
+                        handledResetToken = uiState.feedResetToken
+                        activePositionMs = 0L
+                        if (uiState.feedVideos.isNotEmpty() && pagerState.currentPage != 0) {
+                            pagerState.scrollToPage(0)
+                        }
+                    }
+                }
+
                 // Track active video continuously so returning from Account resumes exact video
                 LaunchedEffect(pagerState.currentPage, uiState.feedVideos) {
                     val currentVideo = uiState.feedVideos.getOrNull(pagerState.currentPage)
@@ -238,11 +248,14 @@ fun HomeScreen(
                 ) { page ->
                     val video = uiState.feedVideos.getOrNull(page) ?: return@VerticalPager
                     val isCurrent = pagerState.currentPage == page
-                    val savedPos = remember(video.uriString) { getSavedVideoPosition(video.uriString) }
+                    val savedPos = remember(video.uriString, uiState.feedResetToken) {
+                        getSavedVideoPosition(video.uriString)
+                    }
                     VideoPlayerPage(
                         video = video,
                         isActive = isCurrent,
                         initialPositionMs = savedPos,
+                        resetToken = uiState.feedResetToken,
                         isMuted = uiState.isMuted,
                         isLooping = uiState.isLooping,
                         playbackSpeed = uiState.playbackSpeed,

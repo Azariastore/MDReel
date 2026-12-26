@@ -50,9 +50,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,6 +101,7 @@ fun VideoPlayerPage(
     video: LocalVideoItem,
     isActive: Boolean,
     initialPositionMs: Long,
+    resetToken: Int,
     isMuted: Boolean,
     isLooping: Boolean,
     playbackSpeed: Float,
@@ -140,12 +143,16 @@ fun VideoPlayerPage(
         }
     }
 
+    val isActiveLatest by rememberUpdatedState(isActive)
+    var wasActive by remember(video.uriString) { mutableStateOf(isActive) }
+    var lastResetToken by remember(video.uriString) { mutableIntStateOf(resetToken) }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY && exoPlayer.duration > 0L) {
                     totalDurationMs = exoPlayer.duration
-                } else if (state == Player.STATE_ENDED && !isLooping && autoScrollEnabled && isActive) {
+                } else if (state == Player.STATE_ENDED && !isLooping && autoScrollEnabled && isActiveLatest) {
                     onVideoEnded()
                 }
             }
@@ -157,7 +164,7 @@ fun VideoPlayerPage(
         exoPlayer.addListener(listener)
         onDispose {
             val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            if (isActive && finalPos > 0L) {
+            if (isActiveLatest && finalPos > 0L) {
                 onPositionUpdate(finalPos)
             }
             exoPlayer.removeListener(listener)
@@ -166,11 +173,29 @@ fun VideoPlayerPage(
     }
 
     LaunchedEffect(isActive, userPaused) {
-        if (isActive && !userPaused) {
-            exoPlayer.playWhenReady = true
+        if (isActive) {
+            wasActive = true
+            exoPlayer.playWhenReady = !userPaused
         } else {
             exoPlayer.playWhenReady = false
-            if (!isActive) userPaused = false
+            userPaused = false
+            // Reset video back to 0:00 when user scrolls away inside Home
+            if (wasActive) {
+                wasActive = false
+                exoPlayer.seekTo(0L)
+                currentPositionMs = 0L
+                onPositionUpdate(0L)
+            }
+        }
+    }
+
+    // Reset current video back to 0:00 if folder/sort/duration filter changed while staying on the same URI
+    LaunchedEffect(resetToken) {
+        if (resetToken != lastResetToken) {
+            lastResetToken = resetToken
+            exoPlayer.seekTo(0L)
+            currentPositionMs = 0L
+            onPositionUpdate(0L)
         }
     }
 

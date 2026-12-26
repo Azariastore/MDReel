@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Activity
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,6 +46,7 @@ import com.example.data.model.DurationPreset
 import com.example.data.model.LocalVideoItem
 import com.example.data.model.ThemeMode
 import com.example.data.repository.VideoFileRepository
+import com.example.ui.components.AllFilesAccessPromptDialog
 import com.example.ui.components.MonoReelBottomBar
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.HomeScreen
@@ -101,10 +103,12 @@ private fun MonoReelApp(
     }
 
     // Runtime permission launcher for automatic MediaStore video loading
+    var mediaPermissionCheckDone by rememberSaveable { mutableStateOf(false) }
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.onMediaPermissionUpdated(granted)
+        mediaPermissionCheckDone = true
     }
 
     // Auto-request media video permission once on initial launch if not yet granted
@@ -115,6 +119,9 @@ private fun MonoReelApp(
             mediaPermissionLauncher.launch(fileRepository.requiredMediaPermission())
         } else if (fileRepository.hasMediaReadPermission()) {
             viewModel.onMediaPermissionUpdated(true)
+            mediaPermissionCheckDone = true
+        } else {
+            mediaPermissionCheckDone = true
         }
     }
 
@@ -321,6 +328,24 @@ private fun MonoReelApp(
                     shape = RoundedCornerShape(16.dp),
                     containerColor = MaterialTheme.colorScheme.inverseSurface,
                     contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                )
+            }
+
+            // One-time prompt for instant delete (All Files Access) right after media permission flow
+            val shouldShowAllFilesPrompt = mediaPermissionCheckDone &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                !uiState.hasAllFilesAccess &&
+                uiState.allFilesPromptShown == false
+
+            if (shouldShowAllFilesPrompt) {
+                AllFilesAccessPromptDialog(
+                    onEnableClick = {
+                        viewModel.markAllFilesPromptShown()
+                        openAllFilesAccessSettings()
+                    },
+                    onLaterClick = {
+                        viewModel.markAllFilesPromptShown()
+                    }
                 )
             }
         }

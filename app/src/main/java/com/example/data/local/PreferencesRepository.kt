@@ -33,6 +33,11 @@ class PreferencesRepository(private val context: Context) {
         val DEFAULT_LOOP = booleanPreferencesKey("default_loop")
         val DEFAULT_MUTED = booleanPreferencesKey("default_muted")
         val DEFAULT_SPEED = floatPreferencesKey("default_speed")
+        val ALL_FILES_PROMPT_SHOWN = booleanPreferencesKey("all_files_prompt_shown")
+    }
+
+    val allFilesPromptShownFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.ALL_FILES_PROMPT_SHOWN] ?: false
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -98,5 +103,9 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDefaultSpeed(speed: Float) {
         context.dataStore.edit { it[Keys.DEFAULT_SPEED] = speed.coerceIn(0.5f, 2.0f) }
+    }
+
+    suspend fun setAllFilesPromptShown(shown: Boolean) {
+        context.dataStore.edit { it[Keys.ALL_FILES_PROMPT_SHOWN] = shown }
     }
 }
