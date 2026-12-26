@@ -165,16 +165,6 @@ class MonoReelViewModel(
     ) { (coreData, promptShown), scan, nav, playback, (isLoadingDet, det) ->
         val (folders, interactions, settings) = coreData
 
-        // Hydrate playback defaults once from DataStore
-        if (!playback.initializedFromPrefs) {
-            playbackState.value = PlaybackRuntimeState(
-                isMuted = settings.defaultMuted,
-                isLooping = settings.defaultLoop,
-                playbackSpeed = settings.defaultSpeed,
-                initializedFromPrefs = true
-            )
-        }
-
         val enrichedVideos = scan.rawVideos.map { video ->
             val cached = scan.metaCache[video.uriString]
             val inter = interactions[video.uriString]
@@ -286,6 +276,17 @@ class MonoReelViewModel(
     )
 
     init {
+        viewModelScope.launch {
+            val prefs = preferencesRepository.settingsFlow.first()
+            if (!playbackState.value.initializedFromPrefs) {
+                playbackState.value = PlaybackRuntimeState(
+                    isMuted = prefs.defaultMuted,
+                    isLooping = prefs.defaultLoop,
+                    playbackSpeed = prefs.defaultSpeed,
+                    initializedFromPrefs = true
+                )
+            }
+        }
         refreshVideos()
         checkForUpdates(manual = false)
     }
@@ -462,7 +463,7 @@ class MonoReelViewModel(
                 val (duration, width, height) = fileRepository.loadQuickDurationAndSize(video.uri)
                 existingCache[video.uriString] = VideoMetaCacheEntry(duration, width, height)
                 dirty++
-                if (dirty >= 6) {
+                if (dirty >= 10) {
                     scanState.value = scanState.value.copy(metaCache = existingCache.toMap())
                     dirty = 0
                 }

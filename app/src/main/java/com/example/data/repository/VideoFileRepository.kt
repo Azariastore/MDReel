@@ -540,39 +540,45 @@ class VideoFileRepository(private val context: Context) {
             val baseName = video.displayTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)
             val fileName = "MonoReel_${baseName}_${System.currentTimeMillis()}.jpg"
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(
-                        MediaStore.Images.Media.RELATIVE_PATH,
-                        "${Environment.DIRECTORY_PICTURES}/MonoReel"
-                    )
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-                val imageUri = context.contentResolver.insert(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    values
-                ) ?: error("Gagal menyimpan gambar ke Galeri")
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(
+                            MediaStore.Images.Media.RELATIVE_PATH,
+                            "${Environment.DIRECTORY_PICTURES}/MonoReel"
+                        )
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val imageUri = context.contentResolver.insert(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        values
+                    ) ?: error("Gagal menyimpan gambar ke Galeri")
 
-                context.contentResolver.openOutputStream(imageUri)?.use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-                } ?: error("Tidak dapat menulis gambar frame")
+                    context.contentResolver.openOutputStream(imageUri)?.use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    } ?: error("Tidak dapat menulis gambar frame")
 
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                context.contentResolver.update(imageUri, values, null, null)
-                "Pictures/MonoReel/$fileName"
-            } else {
-                val dir = File(
-                    context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
-                    "MonoReel"
-                ).apply { mkdirs() }
-                val outFile = File(dir, fileName)
-                FileOutputStream(outFile).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    context.contentResolver.update(imageUri, values, null, null)
+                    "Pictures/MonoReel/$fileName"
+                } else {
+                    val dir = File(
+                        context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                        "MonoReel"
+                    ).apply { mkdirs() }
+                    val outFile = File(dir, fileName)
+                    FileOutputStream(outFile).use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    }
+                    outFile.absolutePath
                 }
-                outFile.absolutePath
+            } finally {
+                if (!bitmap.isRecycled) {
+                    bitmap.recycle()
+                }
             }
         }
     }
