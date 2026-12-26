@@ -722,6 +722,8 @@ fun CollectionPickerDialog(
 @Composable
 fun DeleteConfirmDialog(
     video: LocalVideoItem,
+    hasAllFilesAccess: Boolean,
+    onRequestAllFilesAccess: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -733,9 +735,26 @@ fun DeleteConfirmDialog(
         shape = RoundedCornerShape(24.dp),
         title = { Text("Hapus Video?") },
         text = {
-            Text(
-                "\"${video.fileName}\" (${formatFileSize(video.sizeBytes)}) akan dihapus secara permanen dari folder ${video.folderName}."
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "\"${video.fileName}\" (${formatFileSize(video.sizeBytes)}) akan dihapus secara permanen dari folder ${video.folderName}."
+                )
+                if (video.isFromMediaStore && !hasAllFilesAccess) {
+                    OutlinedButton(
+                        onClick = onRequestAllFilesAccess,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("grant_all_files_from_dialog")
+                    ) {
+                        Text(
+                            text = "Aktifkan Hapus Langsung (All Files)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
         },
         confirmButton = {
             Button(

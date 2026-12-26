@@ -48,6 +48,7 @@ data class PendingDeleteRequest(
 data class MonoReelUiState(
     val currentScreen: AppScreen = AppScreen.HOME,
     val hasMediaPermission: Boolean = false,
+    val hasAllFilesAccess: Boolean = false,
     val isScanning: Boolean = false,
     val isWorkingFileOp: Boolean = false,
     val linkedFolders: List<LinkedFolder> = emptyList(),
@@ -67,6 +68,9 @@ data class MonoReelUiState(
     val isLooping: Boolean = true,
     val playbackSpeed: Float = 1.0f,
     val pendingJumpVideoUri: String? = null,
+    val lastPlayedVideoUri: String? = null,
+    val lastPlayedIndex: Int = 0,
+    val videoPositions: Map<String, Long> = emptyMap(),
     val isLoadingDetail: Boolean = false,
     val activeDetail: VideoMetadataDetail? = null
 )
@@ -75,6 +79,7 @@ private data class ScanState(
     val rawVideos: List<LocalVideoItem> = emptyList(),
     val metaCache: Map<String, VideoMetaCacheEntry> = emptyMap(),
     val hasMediaPermission: Boolean = false,
+    val hasAllFilesAccess: Boolean = false,
     val isScanning: Boolean = false,
     val isWorkingFileOp: Boolean = false
 )
@@ -83,7 +88,9 @@ private data class NavFilterState(
     val currentScreen: AppScreen = AppScreen.HOME,
     val selectedFolderName: String? = null,
     val searchQuery: String = "",
-    val pendingJumpVideoUri: String? = null
+    val pendingJumpVideoUri: String? = null,
+    val lastPlayedVideoUri: String? = null,
+    val lastPlayedIndex: Int = 0
 )
 
 private data class PlaybackRuntimeState(
@@ -100,12 +107,17 @@ class MonoReelViewModel(
 ) : ViewModel() {
 
     private val scanState = MutableStateFlow(
-        ScanState(hasMediaPermission = fileRepository.hasMediaReadPermission())
+        ScanState(
+            hasMediaPermission = fileRepository.hasMediaReadPermission(),
+            hasAllFilesAccess = fileRepository.hasAllFilesAccess()
+        )
     )
     private val navFilterState = MutableStateFlow(NavFilterState())
     private val playbackState = MutableStateFlow(PlaybackRuntimeState())
     private val detailLoading = MutableStateFlow(false)
     private val activeDetail = MutableStateFlow<VideoMetadataDetail?>(null)
+    // Kept in-memory inside ViewModel so switching Home <-> Account resumes at exact second without extra recompositions on every tick
+    private val savedVideoPositions = mutableMapOf<String, Long>()
 
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastMessage = _toastMessage.asSharedFlow()
@@ -214,6 +226,7 @@ class MonoReelViewModel(
         MonoReelUiState(
             currentScreen = nav.currentScreen,
             hasMediaPermission = scan.hasMediaPermission,
+            hasAllFilesAccess = scan.hasAllFilesAccess,
             isScanning = scan.isScanning,
             isWorkingFileOp = scan.isWorkingFileOp,
             linkedFolders = folders,
@@ -233,6 +246,9 @@ class MonoReelViewModel(
             isLooping = if (playback.initializedFromPrefs) playback.isLooping else settings.defaultLoop,
             playbackSpeed = if (playback.initializedFromPrefs) playback.playbackSpeed else settings.defaultSpeed,
             pendingJumpVideoUri = nav.pendingJumpVideoUri,
+            lastPlayedVideoUri = nav.lastPlayedVideoUri,
+            lastPlayedIndex = nav.lastPlayedIndex,
+            videoPositions = savedVideoPositions.toMap(),
             isLoadingDetail = isLoadingDet,
             activeDetail = det
         )
@@ -262,8 +278,34 @@ class MonoReelViewModel(
         navFilterState.value = navFilterState.value.copy(
             currentScreen = AppScreen.HOME,
             selectedFolderName = if (switchToAll) null else navFilterState.value.selectedFolderName,
-            pendingJumpVideoUri = video.uriString
+            pendingJumpVideoUri = video.uriString,
+            lastPlayedVideoUri = video.uriString
         )
+    }
+
+    fun onActiveVideoChanged(videoUri: String, index: Int) {
+        val current = navFilterState.value
+        if (current.lastPlayedVideoUri != videoUri || current.lastPlayedIndex != index) {
+            navFilterState.value = current.copy(
+                lastPlayedVideoUri = videoUri,
+                lastPlayedIndex = index
+            )
+        }
+    }
+
+    fun saveVideoPosition(videoUri: String, positionMs: Long) {
+        savedVideoPositions[videoUri] = positionMs.coerceAtLeast(0L)
+    }
+
+    fun getSavedVideoPosition(videoUri: String): Long {
+        return savedVideoPositions[videoUri] ?: 0L
+    }
+
+    fun refreshAllFilesAccess() {
+        val granted = fileRepository.hasAllFilesAccess()
+        if (scanState.value.hasAllFilesAccess != granted) {
+            scanState.value = scanState.value.copy(hasAllFilesAccess = granted)
+        }
     }
 
     fun consumeJumpRequest() {

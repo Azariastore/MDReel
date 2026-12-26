@@ -31,3 +31,5 @@ val FeedPillBg = Color(0x661C1C1E)
 val FeedPillBorder = Color(0x33FFFFFF)
 val FeedBarBg = Color(0xCC0D0D0F)
 val FeedLikedAccent = Color(0xFFFFFFFF)
+val FeedLikedRed = Color(0xFFFF2D55)
+

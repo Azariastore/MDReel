@@ -12,11 +12,13 @@ import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.model.LinkedFolder
@@ -46,6 +48,50 @@ class VideoFileRepository(private val context: Context) {
             context,
             requiredMediaPermission()
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasAllFilesAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    fun buildAllFilesAccessIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+        }
+    }
+
+    private fun resolveRealFilePath(video: LocalVideoItem): String? {
+        runCatching {
+            val proj = arrayOf(MediaStore.Video.Media.DATA)
+            context.contentResolver.query(video.uri, proj, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                    if (idx >= 0 && !cursor.isNull(idx)) {
+                        val path = cursor.getString(idx)
+                        if (!path.isNullOrBlank()) return path
+                    }
+                }
+            }
+        }
+        if (video.relativePath.isNotBlank()) {
+            val root = Environment.getExternalStorageDirectory().absolutePath
+            val candidate = "$root/${video.relativePath.trim('/')}/${video.fileName}"
+            if (File(candidate).exists()) return candidate
+        }
+        return null
     }
 
     suspend fun scanMediaStoreVideos(): List<LocalVideoItem> = withContext(Dispatchers.IO) {
@@ -413,6 +459,19 @@ class VideoFileRepository(private val context: Context) {
 
     suspend fun deleteVideoWithConfirmation(video: LocalVideoItem): DeleteOutcome = withContext(Dispatchers.IO) {
         if (video.isFromMediaStore) {
+            // Instant direct delete when All Files Access is granted (zero per-file system popup)
+            if (hasAllFilesAccess()) {
+                val realPath = resolveRealFilePath(video)
+                if (realPath != null) {
+                    val file = File(realPath)
+                    if (!file.exists() || file.delete()) {
+                        runCatching { context.contentResolver.delete(video.uri, null, null) }
+                        runCatching { MediaScannerConnection.scanFile(context, arrayOf(realPath), null, null) }
+                        return@withContext DeleteOutcome.Deleted
+                    }
+                }
+            }
+
             try {
                 val rows = context.contentResolver.delete(video.uri, null, null)
                 if (rows > 0) return@withContext DeleteOutcome.Deleted

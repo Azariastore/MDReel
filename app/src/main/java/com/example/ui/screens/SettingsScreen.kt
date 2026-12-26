@@ -71,6 +71,8 @@ import com.example.ui.components.SoftFilterChip
 fun SettingsScreen(
     settings: AppSettings,
     folderCount: Int,
+    hasAllFilesAccess: Boolean,
+    onRequestAllFilesAccess: () -> Unit,
     onBack: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onDurationFilterChange: (DurationFilter) -> Unit,
@@ -394,8 +396,41 @@ fun SettingsScreen(
 
                 // Section: Folder & Data Lokal
                 SettingsCard(title = "Folder & Data Lokal") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .clickable(onClick = onRequestAllFilesAccess)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("settings_all_files_access_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "Hapus Langsung (All Files Access)",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = if (hasAllFilesAccess) {
+                                    "Aktif — hapus video langsung tanpa popup sistem"
+                                } else {
+                                    "Ketuk untuk mengaktifkan hapus video tanpa popup izin"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = if (hasAllFilesAccess) "Aktif" else "Atur",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline)
                     Text(
-                        text = "$folderCount folder terhubung lewat Storage Access Framework.",
+                        text = "$folderCount folder SAF tambahan terhubung.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

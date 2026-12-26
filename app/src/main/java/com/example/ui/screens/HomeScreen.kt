@@ -92,13 +92,16 @@ fun HomeScreen(
     uiState: MonoReelUiState,
     onSelectFolder: (String?) -> Unit,
     onRequestMediaPermission: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
     onAddFolderClick: () -> Unit,
     onRefreshClick: () -> Unit,
+    onActiveVideoChanged: (String, Int) -> Unit,
+    onSaveVideoPosition: (String, Long) -> Unit,
+    getSavedVideoPosition: (String) -> Long,
     onJumpConsumed: () -> Unit,
     onLikeToggle: (LocalVideoItem, Boolean) -> Unit,
     onFavoriteToggle: (LocalVideoItem, String?) -> Unit,
     onMuteToggle: () -> Unit,
-    onLoopToggle: () -> Unit,
     onSpeedChange: (Float) -> Unit,
     onShareVideo: (LocalVideoItem, String?) -> Unit,
     onCopyFileName: (LocalVideoItem) -> Unit,
@@ -186,10 +189,29 @@ fun HomeScreen(
             }
 
             else -> {
+                val restoredInitialPage = remember(uiState.feedVideos.size, uiState.selectedFolderName) {
+                    val targetUri = uiState.pendingJumpVideoUri ?: uiState.lastPlayedVideoUri
+                    val byUri = if (targetUri != null) {
+                        uiState.feedVideos.indexOfFirst { it.uriString == targetUri }
+                    } else -1
+                    when {
+                        byUri >= 0 -> byUri
+                        uiState.lastPlayedIndex in uiState.feedVideos.indices -> uiState.lastPlayedIndex
+                        else -> 0
+                    }
+                }
                 val pagerState = rememberPagerState(
-                    initialPage = 0,
+                    initialPage = restoredInitialPage,
                     pageCount = { uiState.feedVideos.size }
                 )
+
+                // Track active video continuously so returning from Account resumes exact video
+                LaunchedEffect(pagerState.currentPage, uiState.feedVideos) {
+                    val currentVideo = uiState.feedVideos.getOrNull(pagerState.currentPage)
+                    if (currentVideo != null) {
+                        onActiveVideoChanged(currentVideo.uriString, pagerState.currentPage)
+                    }
+                }
 
                 LaunchedEffect(uiState.pendingJumpVideoUri, uiState.feedVideos) {
                     val jumpUri = uiState.pendingJumpVideoUri ?: return@LaunchedEffect
@@ -216,17 +238,21 @@ fun HomeScreen(
                 ) { page ->
                     val video = uiState.feedVideos.getOrNull(page) ?: return@VerticalPager
                     val isCurrent = pagerState.currentPage == page
+                    val savedPos = remember(video.uriString) { getSavedVideoPosition(video.uriString) }
                     VideoPlayerPage(
                         video = video,
                         isActive = isCurrent,
+                        initialPositionMs = savedPos,
                         isMuted = uiState.isMuted,
                         isLooping = uiState.isLooping,
                         playbackSpeed = uiState.playbackSpeed,
                         autoScrollEnabled = uiState.settings.autoScroll,
                         onPositionUpdate = { pos ->
                             if (isCurrent) activePositionMs = pos
+                            onSaveVideoPosition(video.uriString, pos)
                         },
                         onVideoEnded = {
+                            onSaveVideoPosition(video.uriString, 0L)
                             if (page + 1 < uiState.feedVideos.size) {
                                 scope.launch {
                                     pagerState.animateScrollToPage(page + 1)
@@ -236,7 +262,6 @@ fun HomeScreen(
                         onLikeClick = { onLikeToggle(video, false) },
                         onDoubleTapLike = { onLikeToggle(video, true) },
                         onMuteClick = onMuteToggle,
-                        onLoopClick = onLoopToggle,
                         onShareClick = { shareTarget = video },
                         onDeleteClick = { deleteTarget = video },
                         onMoreClick = { moreTarget = video },
@@ -385,6 +410,8 @@ fun HomeScreen(
     deleteTarget?.let { video ->
         DeleteConfirmDialog(
             video = video,
+            hasAllFilesAccess = uiState.hasAllFilesAccess,
+            onRequestAllFilesAccess = onRequestAllFilesAccess,
             onConfirm = {
                 onDeleteVideo(video)
                 deleteTarget = null

@@ -30,18 +30,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -85,6 +83,7 @@ import com.example.data.model.LocalVideoItem
 import com.example.ui.theme.FeedCanvasBlack
 import com.example.ui.theme.FeedInkPrimary
 import com.example.ui.theme.FeedInkSecondary
+import com.example.ui.theme.FeedLikedRed
 import com.example.ui.theme.FeedPillBg
 import com.example.ui.theme.FeedPillBorder
 import com.example.ui.theme.FeedScrimDark
@@ -99,6 +98,7 @@ import kotlin.math.roundToInt
 fun VideoPlayerPage(
     video: LocalVideoItem,
     isActive: Boolean,
+    initialPositionMs: Long,
     isMuted: Boolean,
     isLooping: Boolean,
     playbackSpeed: Float,
@@ -108,7 +108,6 @@ fun VideoPlayerPage(
     onLikeClick: () -> Unit,
     onDoubleTapLike: () -> Unit,
     onMuteClick: () -> Unit,
-    onLoopClick: () -> Unit,
     onShareClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onMoreClick: () -> Unit,
@@ -119,7 +118,7 @@ fun VideoPlayerPage(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var userPaused by remember(video.uriString) { mutableStateOf(false) }
-    var currentPositionMs by remember(video.uriString) { mutableLongStateOf(0L) }
+    var currentPositionMs by remember(video.uriString) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
     var totalDurationMs by remember(video.uriString) { mutableLongStateOf(video.durationMs) }
     var isScrubbing by remember(video.uriString) { mutableStateOf(false) }
     var scrubFraction by remember(video.uriString) { mutableFloatStateOf(0f) }
@@ -134,6 +133,9 @@ fun VideoPlayerPage(
             repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             volume = if (isMuted) 0f else 1f
             setPlaybackSpeed(playbackSpeed)
+            if (initialPositionMs > 0L) {
+                seekTo(initialPositionMs)
+            }
             prepare()
         }
     }
@@ -154,6 +156,10 @@ fun VideoPlayerPage(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            if (isActive && finalPos > 0L) {
+                onPositionUpdate(finalPos)
+            }
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -336,56 +342,53 @@ fun VideoPlayerPage(
             Icon(
                 imageVector = Icons.Filled.Favorite,
                 contentDescription = null,
-                tint = FeedInkPrimary.copy(alpha = 0.95f),
-                modifier = Modifier.size(88.dp)
+                tint = FeedLikedRed,
+                modifier = Modifier.size(92.dp)
             )
         }
 
-        // Right-side TikTok-style action rail
+        // Right-side TikTok-style borderless outline action rail
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 10.dp, bottom = 36.dp),
+                .padding(end = 10.dp, bottom = 38.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             val likeScale by animateFloatAsState(
-                targetValue = if (video.isLiked) 1.15f else 1f,
+                targetValue = if (video.isLiked) 1.18f else 1f,
                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
                 label = "like_scale"
             )
             FeedRailAction(
                 icon = if (video.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                 label = if (video.isLiked) "Disukai" else "Suka",
+                iconTint = if (video.isLiked) FeedLikedRed else FeedInkPrimary,
                 highlighted = video.isLiked,
                 iconModifier = Modifier.scale(likeScale),
                 testTag = "video_like_button",
                 onClick = onLikeClick
             )
             FeedRailAction(
-                icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                icon = if (isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                 label = if (isMuted) "Bisu" else "Suara",
+                iconTint = FeedInkPrimary,
                 highlighted = isMuted,
                 testTag = "video_mute_button",
                 onClick = onMuteClick
             )
             FeedRailAction(
-                icon = if (isLooping) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                label = if (isLooping) "Ulang" else "Lanjut",
-                highlighted = isLooping,
-                testTag = "video_loop_button",
-                onClick = onLoopClick
-            )
-            FeedRailAction(
-                icon = Icons.Filled.Share,
+                icon = Icons.Outlined.Share,
                 label = "Bagikan",
+                iconTint = FeedInkPrimary,
                 highlighted = video.isFavorite,
                 testTag = "video_share_button",
                 onClick = onShareClick
             )
             FeedRailAction(
-                icon = Icons.Filled.DeleteOutline,
+                icon = Icons.Outlined.Delete,
                 label = "Hapus",
+                iconTint = FeedInkPrimary,
                 highlighted = false,
                 testTag = "video_delete_button",
                 onClick = onDeleteClick
@@ -393,6 +396,7 @@ fun VideoPlayerPage(
             FeedRailAction(
                 icon = Icons.Filled.MoreVert,
                 label = "Lainnya",
+                iconTint = FeedInkPrimary,
                 highlighted = false,
                 testTag = "video_more_button",
                 onClick = onMoreClick
@@ -563,6 +567,7 @@ fun VideoPlayerPage(
 private fun FeedRailAction(
     icon: ImageVector,
     label: String,
+    iconTint: Color,
     highlighted: Boolean,
     testTag: String,
     onClick: () -> Unit,
@@ -570,30 +575,31 @@ private fun FeedRailAction(
 ) {
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        // Pure outline/shape icon with soft subtle shadow for readability over any video
         Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(if (highlighted) FeedInkPrimary.copy(alpha = 0.22f) else FeedPillBg)
-                .border(
-                    width = 0.75.dp,
-                    color = if (highlighted) FeedInkPrimary.copy(alpha = 0.85f) else FeedPillBorder,
-                    shape = CircleShape
-                ),
+            modifier = Modifier.size(34.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
+                contentDescription = null,
+                tint = Color.Black.copy(alpha = 0.45f),
+                modifier = iconModifier
+                    .offset(x = 1.dp, y = 1.5.dp)
+                    .size(30.dp)
+            )
+            Icon(
+                imageVector = icon,
                 contentDescription = label,
-                tint = FeedInkPrimary,
-                modifier = iconModifier.size(22.dp)
+                tint = iconTint,
+                modifier = iconModifier.size(30.dp)
             )
         }
         Text(
@@ -605,3 +611,4 @@ private fun FeedRailAction(
         )
     }
 }
+

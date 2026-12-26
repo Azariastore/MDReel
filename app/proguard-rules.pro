@@ -12,10 +12,19 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep generic/annotation metadata required by Kotlin coroutines, Room, and Compose
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Room database implementations instantiated via reflection
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep class com.example.data.local.*_Impl { *; }
+
+# Keep Media3 / ExoPlayer classes referenced dynamically
+-dontwarn androidx.media3.**
+-dontwarn com.google.common.**
+
+# Preserve basic line numbers for readable crash reports without full file paths
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile

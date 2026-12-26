@@ -21,6 +21,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -30,9 +31,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.DurationFilter
@@ -113,6 +118,30 @@ private fun MonoReelApp(
         }
     }
 
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshAllFilesAccess()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val openAllFilesAccessSettings: () -> Unit = {
+        runCatching {
+            context.startActivity(fileRepository.buildAllFilesAccessIntent())
+        }.onFailure {
+            runCatching {
+                context.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                )
+            }
+        }
+    }
+
     // Android 10+/11+ native delete confirmation launcher for MediaStore videos
     var pendingSystemDelete by remember { mutableStateOf<PendingDeleteRequest?>(null) }
     val systemDeleteLauncher = rememberLauncherForActivityResult(
@@ -186,13 +215,16 @@ private fun MonoReelApp(
                                             fileRepository.requiredMediaPermission()
                                         )
                                     },
+                                    onRequestAllFilesAccess = openAllFilesAccessSettings,
                                     onAddFolderClick = { addFolderLauncher.launch(null) },
                                     onRefreshClick = viewModel::refreshVideos,
+                                    onActiveVideoChanged = viewModel::onActiveVideoChanged,
+                                    onSaveVideoPosition = viewModel::saveVideoPosition,
+                                    getSavedVideoPosition = viewModel::getSavedVideoPosition,
                                     onJumpConsumed = viewModel::consumeJumpRequest,
                                     onLikeToggle = viewModel::toggleLike,
                                     onFavoriteToggle = viewModel::toggleFavorite,
                                     onMuteToggle = viewModel::toggleMute,
-                                    onLoopToggle = viewModel::toggleLoop,
                                     onSpeedChange = viewModel::setPlaybackSpeed,
                                     onShareVideo = viewModel::shareVideo,
                                     onCopyFileName = viewModel::copyFileName,
@@ -250,6 +282,8 @@ private fun MonoReelApp(
                                 SettingsScreen(
                                     settings = uiState.settings,
                                     folderCount = uiState.linkedFolders.size,
+                                    hasAllFilesAccess = uiState.hasAllFilesAccess,
+                                    onRequestAllFilesAccess = openAllFilesAccessSettings,
                                     onBack = { viewModel.navigateTo(AppScreen.ACCOUNT) },
                                     onThemeModeChange = viewModel::setThemeMode,
                                     onDurationFilterChange = viewModel::setDurationFilter,
