@@ -1,8 +1,8 @@
-# MonoReel
+# MDReel
 
 **Pemutar video lokal vertikal bergaya TikTok**
 
-MonoReel adalah aplikasi Android untuk memutar video yang tersimpan di perangkat Anda dalam format vertikal (9:16), dengan pengalaman swipe mirip TikTok / Instagram Reels. Semua video diputar secara lokal — tanpa server, tanpa akun, tanpa iklan.
+MDReel adalah aplikasi Android untuk memutar video yang tersimpan di perangkat Anda dalam format vertikal (9:16), dengan pengalaman swipe mirip TikTok / Instagram Reels. Semua video diputar secara lokal — tanpa server, tanpa akun, tanpa iklan.
 
 ---
 
