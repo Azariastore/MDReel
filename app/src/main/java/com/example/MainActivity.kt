@@ -1,0 +1,294 @@
+package com.example
+
+import android.app.Activity
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.DurationFilter
+import com.example.data.model.DurationPreset
+import com.example.data.model.LocalVideoItem
+import com.example.data.model.ThemeMode
+import com.example.data.repository.VideoFileRepository
+import com.example.ui.components.MonoReelBottomBar
+import com.example.ui.screens.AccountScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.MonoReelTheme
+import com.example.ui.viewmodel.AppScreen
+import com.example.ui.viewmodel.MonoReelViewModel
+import com.example.ui.viewmodel.PendingDeleteRequest
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val container = (application as MonoReelApplication).container
+
+        setContent {
+            val viewModel: MonoReelViewModel = viewModel(
+                factory = MonoReelViewModel.Factory(
+                    fileRepository = container.fileRepository,
+                    libraryRepository = container.libraryRepository,
+                    preferencesRepository = container.preferencesRepository
+                )
+            )
+            MonoReelApp(viewModel = viewModel, fileRepository = container.fileRepository)
+        }
+    }
+}
+
+@Composable
+private fun MonoReelApp(
+    viewModel: MonoReelViewModel,
+    fileRepository: VideoFileRepository
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val immersiveVideoShowing = uiState.currentScreen == AppScreen.HOME && uiState.feedVideos.isNotEmpty()
+    val appUsesDark = when (uiState.settings.themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
+    // Ensure status bar icon contrast always matches background
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? ComponentActivity)?.window ?: return@SideEffect
+            val lightIcons = immersiveVideoShowing || appUsesDark
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !lightIcons
+            WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !lightIcons
+        }
+    }
+
+    // Runtime permission launcher for automatic MediaStore video loading
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.onMediaPermissionUpdated(granted)
+    }
+
+    // Auto-request media video permission once on initial launch if not yet granted
+    var askedPermissionOnce by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!fileRepository.hasMediaReadPermission() && !askedPermissionOnce) {
+            askedPermissionOnce = true
+            mediaPermissionLauncher.launch(fileRepository.requiredMediaPermission())
+        } else if (fileRepository.hasMediaReadPermission()) {
+            viewModel.onMediaPermissionUpdated(true)
+        }
+    }
+
+    // Android 10+/11+ native delete confirmation launcher for MediaStore videos
+    var pendingSystemDelete by remember { mutableStateOf<PendingDeleteRequest?>(null) }
+    val systemDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val req = pendingSystemDelete
+        pendingSystemDelete = null
+        if (req != null) {
+            viewModel.onSystemDeleteConfirmed(req, result.resultCode == Activity.RESULT_OK)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.toastMessage.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.deleteRequest.collect { request ->
+            pendingSystemDelete = request
+            systemDeleteLauncher.launch(
+                IntentSenderRequest.Builder(request.intentSender).build()
+            )
+        }
+    }
+
+    // Pending copy/move destination picked via SAF OpenDocumentTree
+    var pendingTransfer by remember { mutableStateOf<Pair<LocalVideoItem, Boolean>?>(null) }
+
+    val addFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.addLinkedFolder(uri)
+        }
+    }
+
+    val destinationFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        val transfer = pendingTransfer
+        pendingTransfer = null
+        if (uri != null && transfer != null) {
+            val (video, isMove) = transfer
+            fileRepository.persistFolderPermission(uri)
+            val folderName = fileRepository.resolveFolderDisplayName(uri)
+            if (isMove) {
+                viewModel.moveVideoToFolder(video, uri, folderName)
+            } else {
+                viewModel.copyVideoToFolder(video, uri, folderName)
+            }
+        }
+    }
+
+    MonoReelTheme(themeMode = uiState.settings.themeMode) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f)) {
+                    Crossfade(
+                        targetState = uiState.currentScreen,
+                        label = "screen_crossfade"
+                    ) { screen ->
+                        when (screen) {
+                            AppScreen.HOME -> {
+                                HomeScreen(
+                                    uiState = uiState,
+                                    onSelectFolder = viewModel::selectFolder,
+                                    onRequestMediaPermission = {
+                                        mediaPermissionLauncher.launch(
+                                            fileRepository.requiredMediaPermission()
+                                        )
+                                    },
+                                    onAddFolderClick = { addFolderLauncher.launch(null) },
+                                    onRefreshClick = viewModel::refreshVideos,
+                                    onJumpConsumed = viewModel::consumeJumpRequest,
+                                    onLikeToggle = viewModel::toggleLike,
+                                    onFavoriteToggle = viewModel::toggleFavorite,
+                                    onMuteToggle = viewModel::toggleMute,
+                                    onLoopToggle = viewModel::toggleLoop,
+                                    onSpeedChange = viewModel::setPlaybackSpeed,
+                                    onShareVideo = viewModel::shareVideo,
+                                    onCopyFileName = viewModel::copyFileName,
+                                    onCopyLocation = viewModel::copyFileLocation,
+                                    onCaptureFrame = viewModel::captureFrame,
+                                    onLoadDetail = viewModel::loadVideoDetail,
+                                    onClearDetail = viewModel::clearVideoDetail,
+                                    onCopyToFolder = { video, folder ->
+                                        viewModel.copyVideoToFolder(
+                                            video,
+                                            Uri.parse(folder.treeUri),
+                                            folder.displayName
+                                        )
+                                    },
+                                    onMoveToFolder = { video, folder ->
+                                        viewModel.moveVideoToFolder(
+                                            video,
+                                            Uri.parse(folder.treeUri),
+                                            folder.displayName
+                                        )
+                                    },
+                                    onPickNewDestinationFolder = { video, isMove ->
+                                        pendingTransfer = video to isMove
+                                        destinationFolderLauncher.launch(null)
+                                    },
+                                    onDeleteVideo = viewModel::deleteVideo,
+                                    onSearchQueryChange = viewModel::updateSearchQuery,
+                                    onSortChange = viewModel::setSortOrder,
+                                    onClearDurationFilter = {
+                                        viewModel.setDurationFilter(
+                                            DurationFilter(enabled = false, preset = DurationPreset.ALL)
+                                        )
+                                    },
+                                    onOpenSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
+                                    onOpenVideoFromSearch = { video ->
+                                        viewModel.openVideoInFeed(video, switchToAll = true)
+                                    }
+                                )
+                            }
+
+                            AppScreen.ACCOUNT -> {
+                                AccountScreen(
+                                    uiState = uiState,
+                                    onOpenSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
+                                    onAddFolderClick = { addFolderLauncher.launch(null) },
+                                    onRemoveFolder = viewModel::removeLinkedFolder,
+                                    onRefreshClick = viewModel::refreshVideos,
+                                    onVideoClick = { video ->
+                                        viewModel.openVideoInFeed(video, switchToAll = true)
+                                    }
+                                )
+                            }
+
+                            AppScreen.SETTINGS -> {
+                                SettingsScreen(
+                                    settings = uiState.settings,
+                                    folderCount = uiState.linkedFolders.size,
+                                    onBack = { viewModel.navigateTo(AppScreen.ACCOUNT) },
+                                    onThemeModeChange = viewModel::setThemeMode,
+                                    onDurationFilterChange = viewModel::setDurationFilter,
+                                    onSortOrderChange = viewModel::setSortOrder,
+                                    onAutoScrollChange = viewModel::setAutoScroll,
+                                    onDefaultLoopChange = viewModel::setDefaultLoop,
+                                    onDefaultMutedChange = viewModel::setDefaultMuted,
+                                    onAddFolderClick = { addFolderLauncher.launch(null) },
+                                    onRefreshClick = viewModel::refreshVideos,
+                                    onClearInteractions = viewModel::clearAllInteractions
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Bottom navigation bar strictly shown on Home & Account
+                if (uiState.currentScreen != AppScreen.SETTINGS) {
+                    MonoReelBottomBar(
+                        currentScreen = uiState.currentScreen,
+                        immersiveDark = immersiveVideoShowing,
+                        onSelect = viewModel::navigateTo
+                    )
+                }
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 78.dp)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                )
+            }
+        }
+    }
+}

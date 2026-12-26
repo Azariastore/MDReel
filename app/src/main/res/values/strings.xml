@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">MonoReel</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_account">Account</string>
+    <string name="tab_all">All</string>
+    <string name="action_search">Cari</string>
+    <string name="action_add_folder">Tambah Folder</string>
+    <string name="action_like">Suka</string>
+    <string name="action_share">Bagikan</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_more">Lainnya</string>
+    <string name="action_mute">Bisukan</string>
+    <string name="action_unmute">Suara</string>
+    <string name="action_loop">Ulangi</string>
+    <string name="action_detail">Detail</string>
+    <string name="action_copy">Salin</string>
+    <string name="action_move">Pindah</string>
+    <string name="action_settings">Pengaturan</string>
+    <string name="cd_app_avatar">Avatar profil lokal MonoReel</string>
+    <string name="cd_empty_illustration">Ilustrasi folder video kosong</string>
+</resources>
