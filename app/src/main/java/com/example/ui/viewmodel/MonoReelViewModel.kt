@@ -15,17 +15,24 @@ import com.example.data.model.LocalVideoItem
 import com.example.data.model.SortOrder
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoMetadataDetail
+import com.example.data.repository.GitHubReleaseInfo
+import com.example.data.repository.GitHubUpdateRepository
+import com.example.data.repository.UpdateCheckResult
 import com.example.data.repository.VideoFileRepository
 import com.example.data.repository.VideoLibraryRepository
+import com.example.ui.components.UpdateDialogState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 enum class AppScreen {
     HOME,
@@ -106,7 +113,8 @@ private data class PlaybackRuntimeState(
 class MonoReelViewModel(
     private val fileRepository: VideoFileRepository,
     private val libraryRepository: VideoLibraryRepository,
-    private val preferencesRepository: PreferencesRepository
+    private val preferencesRepository: PreferencesRepository,
+    private val updateRepository: GitHubUpdateRepository
 ) : ViewModel() {
 
     private val scanState = MutableStateFlow(
@@ -130,6 +138,16 @@ class MonoReelViewModel(
 
     private var scanJob: Job? = null
     private var metadataJob: Job? = null
+    private var updateDownloadJob: Job? = null
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    private val _updateDialogState = MutableStateFlow<UpdateDialogState>(UpdateDialogState.Hidden)
+    val updateDialogState: StateFlow<UpdateDialogState> = _updateDialogState.asStateFlow()
+
+    val currentVersionName: String
+        get() = updateRepository.currentVersionName()
 
     val uiState: StateFlow<MonoReelUiState> = combine(
         combine(
@@ -269,6 +287,7 @@ class MonoReelViewModel(
 
     init {
         refreshVideos()
+        checkForUpdates(manual = false)
     }
 
     fun navigateTo(screen: AppScreen) {
@@ -682,6 +701,131 @@ class MonoReelViewModel(
         }
     }
 
+    fun setKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setKeepScreenOn(enabled)
+        }
+    }
+
+    // GitHub Releases update management
+    fun checkForUpdates(manual: Boolean) {
+        if (_isCheckingUpdate.value) return
+        viewModelScope.launch {
+            _isCheckingUpdate.value = true
+            val result = updateRepository.checkLatestRelease()
+            _isCheckingUpdate.value = false
+
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val skipped = if (!manual) {
+                        preferencesRepository.skippedUpdateVersionFlow.first()
+                    } else {
+                        null
+                    }
+                    if (!manual && skipped == result.release.normalizedVersion) {
+                        return@launch
+                    }
+                    _updateDialogState.value = UpdateDialogState.Available(result.release)
+                }
+                UpdateCheckResult.UpToDate -> {
+                    if (manual) emitToast("Aplikasi sudah menggunakan versi terbaru (v$currentVersionName)")
+                }
+                UpdateCheckResult.Offline -> {
+                    if (manual) emitToast("Tidak ada koneksi internet untuk memeriksa pembaruan")
+                }
+                is UpdateCheckResult.Error -> {
+                    if (manual) emitToast(result.message)
+                }
+            }
+        }
+    }
+
+    fun startUpdateDownload(release: GitHubReleaseInfo) {
+        updateDownloadJob?.cancel()
+        _updateDialogState.value = UpdateDialogState.Downloading(
+            release = release,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSizeBytes
+        )
+        updateDownloadJob = viewModelScope.launch {
+            val outcome = updateRepository.downloadApk(release) { progress ->
+                _updateDialogState.value = UpdateDialogState.Downloading(
+                    release = release,
+                    downloadedBytes = progress.downloadedBytes,
+                    totalBytes = progress.totalBytes
+                )
+            }
+            outcome.fold(
+                onSuccess = { apkFile ->
+                    val needsPermission = !updateRepository.canRequestPackageInstalls()
+                    _updateDialogState.value = UpdateDialogState.ReadyToInstall(
+                        release = release,
+                        apkFile = apkFile,
+                        needsInstallPermission = needsPermission
+                    )
+                    if (!needsPermission) {
+                        installDownloadedApk(apkFile)
+                    }
+                },
+                onFailure = { err ->
+                    if (err is kotlinx.coroutines.CancellationException) {
+                        _updateDialogState.value = UpdateDialogState.Available(release)
+                    } else {
+                        _updateDialogState.value = UpdateDialogState.Error(
+                            release = release,
+                            message = err.message ?: "Gagal mengunduh file APK."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        val current = _updateDialogState.value
+        updateDownloadJob?.cancel()
+        if (current is UpdateDialogState.Downloading) {
+            _updateDialogState.value = UpdateDialogState.Available(current.release)
+        }
+    }
+
+    fun refreshInstallPermissionState() {
+        val current = _updateDialogState.value
+        if (current is UpdateDialogState.ReadyToInstall && current.needsInstallPermission) {
+            if (updateRepository.canRequestPackageInstalls()) {
+                _updateDialogState.value = current.copy(needsInstallPermission = false)
+            }
+        }
+    }
+
+    fun installDownloadedApk(apkFile: File) {
+        val ok = updateRepository.launchApkInstaller(apkFile)
+        if (!ok) {
+            emitToast("Tidak dapat membuka installer APK")
+        }
+    }
+
+    fun openReleaseInBrowser(release: GitHubReleaseInfo) {
+        val ok = updateRepository.openReleasePage(release.htmlUrl)
+        if (!ok) {
+            emitToast("Gagal membuka halaman rilis GitHub")
+        }
+    }
+
+    fun skipUpdateVersion(release: GitHubReleaseInfo) {
+        viewModelScope.launch {
+            preferencesRepository.setSkippedUpdateVersion(release.normalizedVersion)
+            _updateDialogState.value = UpdateDialogState.Hidden
+            emitToast("Pembaruan ${release.tagName} dilewati")
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (_updateDialogState.value !is UpdateDialogState.Downloading) {
+            _updateDialogState.value = UpdateDialogState.Hidden
+        }
+    }
+
     fun clearAllInteractions() {
         viewModelScope.launch {
             libraryRepository.clearAllInteractions()
@@ -708,11 +852,17 @@ class MonoReelViewModel(
     class Factory(
         private val fileRepository: VideoFileRepository,
         private val libraryRepository: VideoLibraryRepository,
-        private val preferencesRepository: PreferencesRepository
+        private val preferencesRepository: PreferencesRepository,
+        private val updateRepository: GitHubUpdateRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MonoReelViewModel(fileRepository, libraryRepository, preferencesRepository) as T
+            return MonoReelViewModel(
+                fileRepository = fileRepository,
+                libraryRepository = libraryRepository,
+                preferencesRepository = preferencesRepository,
+                updateRepository = updateRepository
+            ) as T
         }
     }
 }

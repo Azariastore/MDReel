@@ -33,9 +33,11 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsBrightness
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +82,10 @@ fun SettingsScreen(
     onAutoScrollChange: (Boolean) -> Unit,
     onDefaultLoopChange: (Boolean) -> Unit,
     onDefaultMutedChange: (Boolean) -> Unit,
+    onKeepScreenOnChange: (Boolean) -> Unit,
+    currentVersionName: String,
+    isCheckingUpdate: Boolean,
+    onCheckUpdateClick: () -> Unit,
     onAddFolderClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onClearInteractions: () -> Unit,
@@ -372,6 +378,14 @@ fun SettingsScreen(
                         onCheckedChange = onDefaultMutedChange
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline)
+                    SettingsSwitchRow(
+                        title = "Layar Tetap Menyala",
+                        subtitle = "Cegah layar mati otomatis saat menonton video di Home",
+                        checked = settings.keepScreenOn,
+                        testTag = "switch_keep_screen_on",
+                        onCheckedChange = onKeepScreenOnChange
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline)
                     Text(
                         text = "Urutan Video Bawaan",
                         style = MaterialTheme.typography.titleSmall,
@@ -487,6 +501,55 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+
+                // Section: Pembaruan Aplikasi (GitHub Releases)
+                SettingsCard(title = "Pembaruan Aplikasi") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Versi terpasang: v$currentVersionName",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Terhubung ke GitHub Azariastore/MDReel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onCheckUpdateClick,
+                        enabled = !isCheckingUpdate,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_check_update_button")
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Memeriksa...")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Cek Pembaruan")
                         }
                     }
                 }

@@ -34,10 +34,16 @@ class PreferencesRepository(private val context: Context) {
         val DEFAULT_MUTED = booleanPreferencesKey("default_muted")
         val DEFAULT_SPEED = floatPreferencesKey("default_speed")
         val ALL_FILES_PROMPT_SHOWN = booleanPreferencesKey("all_files_prompt_shown")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
     }
 
     val allFilesPromptShownFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[Keys.ALL_FILES_PROMPT_SHOWN] ?: false
+    }
+
+    val skippedUpdateVersionFlow: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[Keys.SKIPPED_UPDATE_VERSION]?.takeIf { it.isNotBlank() }
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -63,7 +69,8 @@ class PreferencesRepository(private val context: Context) {
             autoScroll = prefs[Keys.AUTO_SCROLL] ?: false,
             defaultLoop = prefs[Keys.DEFAULT_LOOP] ?: true,
             defaultMuted = prefs[Keys.DEFAULT_MUTED] ?: false,
-            defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f
+            defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
+            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true
         )
     }
 
@@ -107,5 +114,19 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAllFilesPromptShown(shown: Boolean) {
         context.dataStore.edit { it[Keys.ALL_FILES_PROMPT_SHOWN] = shown }
+    }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setSkippedUpdateVersion(version: String?) {
+        context.dataStore.edit { prefs ->
+            if (version.isNullOrBlank()) {
+                prefs.remove(Keys.SKIPPED_UPDATE_VERSION)
+            } else {
+                prefs[Keys.SKIPPED_UPDATE_VERSION] = version
+            }
+        }
     }
 }

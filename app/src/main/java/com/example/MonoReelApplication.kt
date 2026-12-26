@@ -6,6 +6,7 @@ import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
 import com.example.data.local.AppDatabase
 import com.example.data.local.PreferencesRepository
+import com.example.data.repository.GitHubUpdateRepository
 import com.example.data.repository.VideoFileRepository
 import com.example.data.repository.VideoLibraryRepository
 
@@ -17,6 +18,7 @@ class AppContainer(application: Application) {
         interactionDao = database.videoInteractionDao()
     )
     val preferencesRepository = PreferencesRepository(application)
+    val updateRepository = GitHubUpdateRepository(application)
 }
 
 class MonoReelApplication : Application(), ImageLoaderFactory {

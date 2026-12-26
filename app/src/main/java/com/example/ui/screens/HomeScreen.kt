@@ -260,6 +260,7 @@ fun HomeScreen(
                         isLooping = uiState.isLooping,
                         playbackSpeed = uiState.playbackSpeed,
                         autoScrollEnabled = uiState.settings.autoScroll,
+                        keepScreenOnEnabled = uiState.settings.keepScreenOn,
                         onPositionUpdate = { pos ->
                             if (isCurrent) activePositionMs = pos
                             onSaveVideoPosition(video.uriString, pos)

@@ -45,8 +45,10 @@ import com.example.data.model.DurationFilter
 import com.example.data.model.DurationPreset
 import com.example.data.model.LocalVideoItem
 import com.example.data.model.ThemeMode
+import com.example.data.repository.GitHubUpdateRepository
 import com.example.data.repository.VideoFileRepository
 import com.example.ui.components.AllFilesAccessPromptDialog
+import com.example.ui.components.GitHubUpdateDialog
 import com.example.ui.components.MonoReelBottomBar
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.HomeScreen
@@ -68,10 +70,15 @@ class MainActivity : ComponentActivity() {
                 factory = MonoReelViewModel.Factory(
                     fileRepository = container.fileRepository,
                     libraryRepository = container.libraryRepository,
-                    preferencesRepository = container.preferencesRepository
+                    preferencesRepository = container.preferencesRepository,
+                    updateRepository = container.updateRepository
                 )
             )
-            MonoReelApp(viewModel = viewModel, fileRepository = container.fileRepository)
+            MonoReelApp(
+                viewModel = viewModel,
+                fileRepository = container.fileRepository,
+                updateRepository = container.updateRepository
+            )
         }
     }
 }
@@ -79,9 +86,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MonoReelApp(
     viewModel: MonoReelViewModel,
-    fileRepository: VideoFileRepository
+    fileRepository: VideoFileRepository,
+    updateRepository: GitHubUpdateRepository
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+    val updateDialogState by viewModel.updateDialogState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val immersiveVideoShowing = uiState.currentScreen == AppScreen.HOME && uiState.feedVideos.isNotEmpty()
@@ -131,6 +141,7 @@ private fun MonoReelApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshAllFilesAccess()
+                viewModel.refreshInstallPermissionState()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -298,6 +309,10 @@ private fun MonoReelApp(
                                     onAutoScrollChange = viewModel::setAutoScroll,
                                     onDefaultLoopChange = viewModel::setDefaultLoop,
                                     onDefaultMutedChange = viewModel::setDefaultMuted,
+                                    onKeepScreenOnChange = viewModel::setKeepScreenOn,
+                                    currentVersionName = viewModel.currentVersionName,
+                                    isCheckingUpdate = isCheckingUpdate,
+                                    onCheckUpdateClick = { viewModel.checkForUpdates(manual = true) },
                                     onAddFolderClick = { addFolderLauncher.launch(null) },
                                     onRefreshClick = viewModel::refreshVideos,
                                     onClearInteractions = viewModel::clearAllInteractions
@@ -348,6 +363,22 @@ private fun MonoReelApp(
                     }
                 )
             }
+
+            GitHubUpdateDialog(
+                currentVersion = viewModel.currentVersionName,
+                state = updateDialogState,
+                onStartDownload = viewModel::startUpdateDownload,
+                onCancelDownload = viewModel::cancelUpdateDownload,
+                onInstallApk = viewModel::installDownloadedApk,
+                onOpenInstallPermission = {
+                    runCatching {
+                        context.startActivity(updateRepository.buildInstallPermissionIntent())
+                    }
+                },
+                onOpenInBrowser = viewModel::openReleaseInBrowser,
+                onSkipVersion = viewModel::skipUpdateVersion,
+                onDismiss = viewModel::dismissUpdateDialog
+            )
         }
     }
 }

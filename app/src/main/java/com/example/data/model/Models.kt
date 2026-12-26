@@ -75,7 +75,8 @@ data class AppSettings(
     val autoScroll: Boolean = false,
     val defaultLoop: Boolean = true,
     val defaultMuted: Boolean = false,
-    val defaultSpeed: Float = 1.0f
+    val defaultSpeed: Float = 1.0f,
+    val keepScreenOn: Boolean = true
 )
 
 data class LinkedFolder(

@@ -106,6 +106,7 @@ fun VideoPlayerPage(
     isLooping: Boolean,
     playbackSpeed: Float,
     autoScrollEnabled: Boolean,
+    keepScreenOnEnabled: Boolean,
     onPositionUpdate: (Long) -> Unit,
     onVideoEnded: () -> Unit,
     onLikeClick: () -> Unit,
@@ -271,10 +272,15 @@ fun VideoPlayerPage(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     player = exoPlayer
+                    keepScreenOn = keepScreenOnEnabled && isActive && !userPaused
                 }
             },
             update = { view ->
                 if (view.player != exoPlayer) view.player = exoPlayer
+                view.keepScreenOn = keepScreenOnEnabled && isActive && !userPaused
+            },
+            onRelease = { view ->
+                view.keepScreenOn = false
             },
             modifier = Modifier.fillMaxSize()
         )
