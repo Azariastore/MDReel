@@ -1,6 +1,0 @@
-{
-  "name": "MonoReel",
-  "description": "Pemutar video lokal vertikal bergaya TikTok dengan manajemen folder SAF, kontrol pemutaran lengkap, dan desain monokrom lembut.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
