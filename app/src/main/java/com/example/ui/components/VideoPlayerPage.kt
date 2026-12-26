@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -7,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -69,11 +71,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
+import com.example.R
 import com.example.data.model.LocalVideoItem
 import com.example.ui.theme.FeedCanvasBlack
 import com.example.ui.theme.FeedInkPrimary
@@ -97,6 +99,7 @@ fun VideoPlayerPage(
     userPaused: Boolean,
     currentPositionMs: Long,
     totalDurationMs: Long,
+    firstFrameRendered: Boolean,
     playbackError: Boolean,
     isMuted: Boolean,
     playbackSpeed: Float,
@@ -133,7 +136,7 @@ fun VideoPlayerPage(
     val thumbnailRequest = remember(video.uriString) {
         ImageRequest.Builder(context)
             .data(video.uri)
-            .videoFrameMillis(500L)
+            .videoFrameMillis(0L)
             .size(720)
             .crossfade(false)
             .build()
@@ -157,13 +160,10 @@ fun VideoPlayerPage(
             }
     ) {
         if (isActive) {
-            // Attach the single shared ExoPlayer exclusively to the currently visible page
+            // TextureView-backed PlayerView moves smoothly inside VerticalPager with zero black hole artifacts
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -184,8 +184,15 @@ fun VideoPlayerPage(
                 },
                 modifier = Modifier.fillMaxSize()
             )
-        } else {
-            // Offscreen neighbor pages show a lightweight video frame thumbnail (zero decoder allocation)
+        }
+
+        // Keep thumbnail visible until ExoPlayer actually renders the first video frame (prevents black flash)
+        AnimatedVisibility(
+            visible = !isActive || !firstFrameRendered || playbackError,
+            enter = fadeIn(animationSpec = tween(durationMillis = 80)),
+            exit = fadeOut(animationSpec = tween(durationMillis = 140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
             AsyncImage(
                 model = thumbnailRequest,
                 contentDescription = video.displayTitle,

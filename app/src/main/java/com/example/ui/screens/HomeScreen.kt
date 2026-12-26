@@ -222,16 +222,18 @@ fun HomeScreen(
                     pageCount = { uiState.feedVideos.size }
                 )
 
-                val currentVideo = uiState.feedVideos.getOrNull(pagerState.currentPage)
+                val activePageIndex = pagerState.settledPage.coerceIn(0, uiState.feedVideos.lastIndex)
+                val currentVideo = uiState.feedVideos.getOrNull(activePageIndex)
                 val currentVideoUri = currentVideo?.uriString
                 val currentVideoUriLatest by rememberUpdatedState(currentVideoUri)
                 val isLoopingLatest by rememberUpdatedState(uiState.isLooping)
                 val autoScrollLatest by rememberUpdatedState(uiState.settings.autoScroll)
-                val currentPageLatest by rememberUpdatedState(pagerState.currentPage)
+                val currentPageLatest by rememberUpdatedState(activePageIndex)
                 val feedSizeLatest by rememberUpdatedState(uiState.feedVideos.size)
 
                 var userPaused by remember { mutableStateOf(false) }
                 var playbackError by remember { mutableStateOf(false) }
+                var firstFrameRendered by remember { mutableStateOf(false) }
                 var activeTotalDurationMs by remember { mutableLongStateOf(0L) }
                 var loadedVideoUri by remember { mutableStateOf<String?>(null) }
 
@@ -255,6 +257,10 @@ fun HomeScreen(
 
                 DisposableEffect(sharedPlayer) {
                     val listener = object : Player.Listener {
+                        override fun onRenderedFirstFrame() {
+                            firstFrameRendered = true
+                        }
+
                         override fun onPlaybackStateChanged(state: Int) {
                             if (state == Player.STATE_READY && sharedPlayer.duration > 0L) {
                                 activeTotalDurationMs = sharedPlayer.duration
@@ -271,6 +277,7 @@ fun HomeScreen(
 
                         override fun onPlayerError(error: PlaybackException) {
                             playbackError = true
+                            firstFrameRendered = false
                         }
                     }
                     sharedPlayer.addListener(listener)
@@ -286,7 +293,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Switch media item cleanly when active page changes; reset previous video to 0:00
+                // Switch media item cleanly when page settles; reset previous video to 0:00
                 LaunchedEffect(currentVideo?.uriString) {
                     val video = currentVideo ?: return@LaunchedEffect
                     val previousUri = loadedVideoUri
@@ -298,6 +305,7 @@ fun HomeScreen(
                         loadedVideoUri = video.uriString
                         userPaused = false
                         playbackError = false
+                        firstFrameRendered = false
                         activePositionMs = resumeMs
                         activeTotalDurationMs = video.durationMs
                         sharedPlayer.setMediaItem(MediaItem.fromUri(video.uri))
@@ -368,10 +376,10 @@ fun HomeScreen(
                 }
 
                 // Track active video continuously so returning from Account resumes exact video
-                LaunchedEffect(pagerState.currentPage, uiState.feedVideos) {
-                    val active = uiState.feedVideos.getOrNull(pagerState.currentPage)
+                LaunchedEffect(activePageIndex, uiState.feedVideos) {
+                    val active = uiState.feedVideos.getOrNull(activePageIndex)
                     if (active != null) {
-                        onActiveVideoChanged(active.uriString, pagerState.currentPage)
+                        onActiveVideoChanged(active.uriString, activePageIndex)
                     }
                 }
 
@@ -393,13 +401,14 @@ fun HomeScreen(
 
                 VerticalPager(
                     state = pagerState,
+                    beyondViewportPageCount = 1,
                     key = { index -> uiState.feedVideos.getOrNull(index)?.uriString ?: index },
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("home_video_pager")
                 ) { page ->
                     val video = uiState.feedVideos.getOrNull(page) ?: return@VerticalPager
-                    val isCurrent = pagerState.currentPage == page
+                    val isCurrent = activePageIndex == page && loadedVideoUri == video.uriString
                     VideoPlayerPage(
                         video = video,
                         sharedPlayer = sharedPlayer,
@@ -407,6 +416,7 @@ fun HomeScreen(
                         userPaused = if (isCurrent) userPaused else false,
                         currentPositionMs = if (isCurrent) activePositionMs else 0L,
                         totalDurationMs = if (isCurrent) activeTotalDurationMs else video.durationMs,
+                        firstFrameRendered = isCurrent && firstFrameRendered,
                         playbackError = isCurrent && playbackError,
                         isMuted = uiState.isMuted,
                         playbackSpeed = uiState.playbackSpeed,
