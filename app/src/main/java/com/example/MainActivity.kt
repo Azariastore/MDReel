@@ -13,9 +13,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
@@ -217,13 +219,21 @@ private fun MonoReelApp(
 
     MonoReelTheme(themeMode = uiState.settings.themeMode) {
         Box(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.weight(1f)) {
-                    Crossfade(
-                        targetState = uiState.currentScreen,
-                        label = "screen_crossfade"
-                    ) { screen ->
-                        when (screen) {
+            val contentModifier = if (!immersiveVideoShowing && uiState.currentScreen != AppScreen.SETTINGS) {
+                Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(bottom = 60.dp)
+            } else {
+                Modifier.fillMaxSize()
+            }
+
+            Box(modifier = contentModifier) {
+                Crossfade(
+                    targetState = uiState.currentScreen,
+                    label = "screen_crossfade"
+                ) { screen ->
+                    when (screen) {
                             AppScreen.HOME -> {
                                 HomeScreen(
                                     uiState = uiState,
@@ -317,26 +327,27 @@ private fun MonoReelApp(
                                     onRefreshClick = viewModel::refreshVideos,
                                     onClearInteractions = viewModel::clearAllInteractions
                                 )
-                            }
                         }
                     }
                 }
+            }
 
-                // Bottom navigation bar strictly shown on Home & Account
-                if (uiState.currentScreen != AppScreen.SETTINGS) {
-                    MonoReelBottomBar(
-                        currentScreen = uiState.currentScreen,
-                        immersiveDark = immersiveVideoShowing,
-                        onSelect = viewModel::navigateTo
-                    )
-                }
+            // Bottom navigation bar floats directly over fullscreen video on Home
+            if (uiState.currentScreen != AppScreen.SETTINGS) {
+                MonoReelBottomBar(
+                    currentScreen = uiState.currentScreen,
+                    immersiveDark = immersiveVideoShowing,
+                    onSelect = viewModel::navigateTo,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
             }
 
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 78.dp)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 16.dp, vertical = 72.dp)
             ) { data ->
                 Snackbar(
                     snackbarData = data,

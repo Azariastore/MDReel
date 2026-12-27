@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -38,9 +39,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.theme.FeedBarBg
 import com.example.ui.theme.FeedInkPrimary
 import com.example.ui.theme.FeedInkSecondary
+import com.example.ui.theme.FeedScrimDark
 import com.example.ui.viewmodel.AppScreen
 
 @Composable
@@ -50,15 +51,28 @@ fun MonoReelBottomBar(
     onSelect: (AppScreen) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bgColor = if (immersiveDark) FeedBarBg else MaterialTheme.colorScheme.surface
     val activeColor = if (immersiveDark) FeedInkPrimary else MaterialTheme.colorScheme.primary
-    val inactiveColor = if (immersiveDark) FeedInkSecondary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurfaceVariant
-    val dividerColor = if (immersiveDark) Color.White.copy(alpha = 0.1f) else MaterialTheme.colorScheme.outline
+    val inactiveColor = if (immersiveDark) FeedInkSecondary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val dividerColor = if (immersiveDark) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.outline
+
+    val backgroundModifier = if (immersiveDark) {
+        Modifier.background(
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    FeedScrimDark.copy(alpha = 0.72f),
+                    FeedScrimDark.copy(alpha = 0.90f)
+                )
+            )
+        )
+    } else {
+        Modifier.background(MaterialTheme.colorScheme.surface)
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(bgColor)
+            .then(backgroundModifier)
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
         HorizontalDivider(thickness = 0.5.dp, color = dividerColor)

@@ -19,14 +19,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -71,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -94,13 +101,11 @@ import kotlin.math.roundToInt
 @Composable
 fun VideoPlayerPage(
     video: LocalVideoItem,
-    sharedPlayer: ExoPlayer,
+    player: ExoPlayer?,
+    slotState: SlotVisualState,
     isActive: Boolean,
     userPaused: Boolean,
     currentPositionMs: Long,
-    totalDurationMs: Long,
-    firstFrameRendered: Boolean,
-    playbackError: Boolean,
     isMuted: Boolean,
     playbackSpeed: Float,
     keepScreenOnEnabled: Boolean,
@@ -123,7 +128,7 @@ fun VideoPlayerPage(
     var showHeartBurst by remember { mutableStateOf(false) }
     var heartTapOffset by remember { mutableStateOf(Offset.Zero) }
 
-    val displayDurationMs = if (isActive && totalDurationMs > 0L) totalDurationMs else video.durationMs
+    val displayDurationMs = if (slotState.durationMs > 0L) slotState.durationMs else video.durationMs
     val displayPositionMs = if (isActive) currentPositionMs else 0L
 
     LaunchedEffect(showHeartBurst) {
@@ -137,12 +142,25 @@ fun VideoPlayerPage(
         ImageRequest.Builder(context)
             .data(video.uri)
             .videoFrameMillis(0L)
-            .size(720)
+            .size(1080)
             .crossfade(false)
             .build()
     }
 
-    Box(
+    val metadataAspect = remember(video.width, video.height) {
+        if (video.width > 0 && video.height > 0) {
+            video.width.toFloat() / video.height.toFloat()
+        } else null
+    }
+    val effectiveAspectRatio = slotState.decodedAspectRatio ?: metadataAspect
+
+    // Fade out thumbnail ONLY once player actually rendered the first frame AND decoded size is known
+    val videoReadyToReveal = player != null &&
+        slotState.firstFrameRendered &&
+        effectiveAspectRatio != null &&
+        !slotState.playbackError
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(FeedCanvasBlack)
@@ -159,46 +177,80 @@ fun VideoPlayerPage(
                 }
             }
     ) {
-        if (isActive) {
-            // TextureView-backed PlayerView moves smoothly inside VerticalPager with zero black hole artifacts
-            AndroidView(
-                factory = { ctx ->
-                    (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        player = sharedPlayer
-                        keepScreenOn = keepScreenOnEnabled && !userPaused
-                    }
-                },
-                update = { view ->
-                    if (view.player != sharedPlayer) view.player = sharedPlayer
-                    view.keepScreenOn = keepScreenOnEnabled && !userPaused
-                },
-                onRelease = { view ->
-                    view.keepScreenOn = false
-                    if (view.player === sharedPlayer) {
-                        view.player = null
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+        val screenAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else 9f / 16f
+
+        // Fill the entire edge-to-edge phone screen (under status bar & bottom nav) when video matches phone aspect
+        val shouldFillScreen = effectiveAspectRatio != null &&
+            (effectiveAspectRatio / screenAspect) in 0.78f..1.28f
+
+        val mediaFrameModifier = when {
+            shouldFillScreen -> Modifier.fillMaxSize()
+            effectiveAspectRatio != null -> {
+                if (effectiveAspectRatio > screenAspect) {
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(effectiveAspectRatio)
+                        .align(Alignment.Center)
+                } else {
+                    Modifier
+                        .fillMaxHeight()
+                        .aspectRatio(effectiveAspectRatio, matchHeightConstraintsFirst = true)
+                        .align(Alignment.Center)
+                }
+            }
+            else -> Modifier.fillMaxSize()
         }
 
-        // Keep thumbnail visible until ExoPlayer actually renders the first video frame (prevents black flash)
-        AnimatedVisibility(
-            visible = !isActive || !firstFrameRendered || playbackError,
-            enter = fadeIn(animationSpec = tween(durationMillis = 80)),
-            exit = fadeOut(animationSpec = tween(durationMillis = 140)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            AsyncImage(
-                model = thumbnailRequest,
-                contentDescription = video.displayTitle,
-                contentScale = ContentScale.Fit,
+        val resizeMode = if (shouldFillScreen) {
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        } else {
+            AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        val imageScale = if (shouldFillScreen) ContentScale.Crop else ContentScale.Fit
+
+        // Both PlayerView and thumbnail share the EXACT same locked container bounds -> zero glitch/stretch!
+        Box(modifier = mediaFrameModifier) {
+            if (player != null) {
+                AndroidView(
+                    factory = { ctx ->
+                        (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            this.resizeMode = resizeMode
+                            this.player = player
+                            keepScreenOn = isActive && keepScreenOnEnabled && !userPaused
+                        }
+                    },
+                    update = { view ->
+                        if (view.player !== player) view.player = player
+                        if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+                        view.keepScreenOn = isActive && keepScreenOnEnabled && !userPaused
+                    },
+                    onRelease = { view ->
+                        view.keepScreenOn = false
+                        if (view.player === player) {
+                            view.player = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            AnimatedVisibility(
+                visible = !videoReadyToReveal,
+                enter = fadeIn(animationSpec = tween(durationMillis = 60)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 120)),
                 modifier = Modifier.fillMaxSize()
-            )
+            ) {
+                AsyncImage(
+                    model = thumbnailRequest,
+                    contentDescription = video.displayTitle,
+                    contentScale = imageScale,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // Subtle monochrome top & bottom scrims for guaranteed contrast
@@ -216,7 +268,7 @@ fun VideoPlayerPage(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(250.dp)
+                .height(290.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
@@ -226,7 +278,7 @@ fun VideoPlayerPage(
         )
 
         // Playback error message
-        if (isActive && playbackError) {
+        if (isActive && slotState.playbackError) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -246,7 +298,7 @@ fun VideoPlayerPage(
 
         // Centered pause indicator
         AnimatedVisibility(
-            visible = isActive && userPaused && !playbackError,
+            visible = isActive && userPaused && !slotState.playbackError,
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
             exit = fadeOut() + scaleOut(targetScale = 0.9f),
             modifier = Modifier.align(Alignment.Center)
@@ -294,218 +346,227 @@ fun VideoPlayerPage(
             )
         }
 
-        // Right-side TikTok-style borderless outline action rail
-        Column(
+        // Bottom overlay container positioned cleanly above the floating bottom nav bar
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 10.dp, bottom = 38.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            val likeScale by animateFloatAsState(
-                targetValue = if (video.isLiked) 1.18f else 1f,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                label = "like_scale"
-            )
-            FeedRailAction(
-                icon = if (video.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                label = if (video.isLiked) "Disukai" else "Suka",
-                iconTint = if (video.isLiked) FeedLikedRed else FeedInkPrimary,
-                highlighted = video.isLiked,
-                iconModifier = Modifier.scale(likeScale),
-                testTag = "video_like_button",
-                onClick = onLikeClick
-            )
-            FeedRailAction(
-                icon = if (isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
-                label = if (isMuted) "Bisu" else "Suara",
-                iconTint = FeedInkPrimary,
-                highlighted = isMuted,
-                testTag = "video_mute_button",
-                onClick = onMuteClick
-            )
-            FeedRailAction(
-                icon = Icons.Outlined.Share,
-                label = "Bagikan",
-                iconTint = FeedInkPrimary,
-                highlighted = video.isFavorite,
-                testTag = "video_share_button",
-                onClick = onShareClick
-            )
-            FeedRailAction(
-                icon = Icons.Outlined.Delete,
-                label = "Hapus",
-                iconTint = FeedInkPrimary,
-                highlighted = false,
-                testTag = "video_delete_button",
-                onClick = onDeleteClick
-            )
-            FeedRailAction(
-                icon = Icons.Filled.MoreVert,
-                label = "Lainnya",
-                iconTint = FeedInkPrimary,
-                highlighted = false,
-                testTag = "video_more_button",
-                onClick = onMoreClick
-            )
-        }
-
-        // Bottom-left metadata & filename info
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 86.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = 60.dp)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Right-side TikTok-style borderless outline action rail
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 34.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val likeScale by animateFloatAsState(
+                    targetValue = if (video.isLiked) 1.18f else 1f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "like_scale"
+                )
+                FeedRailAction(
+                    icon = if (video.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    label = if (video.isLiked) "Disukai" else "Suka",
+                    iconTint = if (video.isLiked) FeedLikedRed else FeedInkPrimary,
+                    highlighted = video.isLiked,
+                    iconModifier = Modifier.scale(likeScale),
+                    testTag = "video_like_button",
+                    onClick = onLikeClick
+                )
+                FeedRailAction(
+                    icon = if (isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                    label = if (isMuted) "Bisu" else "Suara",
+                    iconTint = FeedInkPrimary,
+                    highlighted = isMuted,
+                    testTag = "video_mute_button",
+                    onClick = onMuteClick
+                )
+                FeedRailAction(
+                    icon = Icons.Outlined.Share,
+                    label = "Bagikan",
+                    iconTint = FeedInkPrimary,
+                    highlighted = video.isFavorite,
+                    testTag = "video_share_button",
+                    onClick = onShareClick
+                )
+                FeedRailAction(
+                    icon = Icons.Outlined.Delete,
+                    label = "Hapus",
+                    iconTint = FeedInkPrimary,
+                    highlighted = false,
+                    testTag = "video_delete_button",
+                    onClick = onDeleteClick
+                )
+                FeedRailAction(
+                    icon = Icons.Filled.MoreVert,
+                    label = "Lainnya",
+                    iconTint = FeedInkPrimary,
+                    highlighted = false,
+                    testTag = "video_more_button",
+                    onClick = onMoreClick
+                )
+            }
+
+            // Bottom-left metadata & filename info
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 86.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(FeedPillBg)
-                        .border(0.5.dp, FeedPillBorder, RoundedCornerShape(50))
-                        .clickable(onClick = onFolderBadgeClick)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Folder,
-                        contentDescription = null,
-                        tint = FeedInkPrimary,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = video.folderName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FeedInkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                if (playbackSpeed != 1.0f) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(FeedInkPrimary)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = formatSpeed(playbackSpeed),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = FeedCanvasBlack
-                        )
-                    }
-                }
-
-                if (video.isFavorite) {
-                    Box(
+                    Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(FeedPillBg)
                             .border(0.5.dp, FeedPillBorder, RoundedCornerShape(50))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .clickable(onClick = onFolderBadgeClick)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        Icon(
+                            imageVector = Icons.Filled.Folder,
+                            contentDescription = null,
+                            tint = FeedInkPrimary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = video.folderName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = FeedInkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (playbackSpeed != 1.0f) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(FeedInkPrimary)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Bookmark,
-                                contentDescription = null,
-                                tint = FeedInkPrimary,
-                                modifier = Modifier.size(11.dp)
-                            )
                             Text(
-                                text = video.collectionName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = FeedInkPrimary,
-                                maxLines = 1
+                                text = formatSpeed(playbackSpeed),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = FeedCanvasBlack
                             )
                         }
                     }
+
+                    if (video.isFavorite) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(FeedPillBg)
+                                .border(0.5.dp, FeedPillBorder, RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Bookmark,
+                                    contentDescription = null,
+                                    tint = FeedInkPrimary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = video.collectionName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FeedInkPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
-            }
 
-            Text(
-                text = video.displayTitle,
-                style = MaterialTheme.typography.titleMedium,
-                color = FeedInkPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Text(
-                text = "${formatDuration(displayDurationMs)}  •  ${formatFileSize(video.sizeBytes)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = FeedInkSecondary
-            )
-        }
-
-        // Floating scrub timestamp indicator
-        AnimatedVisibility(
-            visible = isActive && isScrubbing && displayDurationMs > 0L,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 104.dp)
-        ) {
-            val previewMs = (scrubFraction * displayDurationMs).toLong()
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(FeedPillBg)
-                    .border(0.5.dp, FeedPillBorder, RoundedCornerShape(50))
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            ) {
                 Text(
-                    text = "${formatDuration(previewMs)} / ${formatDuration(displayDurationMs)}",
+                    text = video.displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = FeedInkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Text(
+                    text = "${formatDuration(displayDurationMs)}  •  ${formatFileSize(video.sizeBytes)}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = FeedInkPrimary
+                    color = FeedInkSecondary
                 )
             }
-        }
 
-        // Interactive thin bottom scrubber bar
-        val progress = if (isActive && isScrubbing) {
-            scrubFraction
-        } else if (isActive && displayDurationMs > 0L) {
-            (displayPositionMs.toFloat() / displayDurationMs.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-
-        Slider(
-            value = progress,
-            enabled = isActive,
-            onValueChange = { fraction ->
-                isScrubbing = true
-                scrubFraction = fraction
-            },
-            onValueChangeFinished = {
-                if (isActive && displayDurationMs > 0L) {
-                    val targetMs = (scrubFraction * displayDurationMs).toLong()
-                    onSeekTo(targetMs)
+            // Floating scrub timestamp indicator
+            AnimatedVisibility(
+                visible = isActive && isScrubbing && displayDurationMs > 0L,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 104.dp)
+            ) {
+                val previewMs = (scrubFraction * displayDurationMs).toLong()
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(FeedPillBg)
+                        .border(0.5.dp, FeedPillBorder, RoundedCornerShape(50))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "${formatDuration(previewMs)} / ${formatDuration(displayDurationMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FeedInkPrimary
+                    )
                 }
-                isScrubbing = false
-            },
-            colors = SliderDefaults.colors(
-                thumbColor = FeedInkPrimary,
-                activeTrackColor = FeedInkPrimary,
-                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-            ),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp)
-                .height(28.dp)
-                .testTag("video_seek_slider")
-        )
+            }
+
+            // Interactive thin bottom scrubber bar
+            val progress = if (isActive && isScrubbing) {
+                scrubFraction
+            } else if (isActive && displayDurationMs > 0L) {
+                (displayPositionMs.toFloat() / displayDurationMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+
+            Slider(
+                value = progress,
+                enabled = isActive,
+                onValueChange = { fraction ->
+                    isScrubbing = true
+                    scrubFraction = fraction
+                },
+                onValueChangeFinished = {
+                    if (isActive && displayDurationMs > 0L) {
+                        val targetMs = (scrubFraction * displayDurationMs).toLong()
+                        onSeekTo(targetMs)
+                    }
+                    isScrubbing = false
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = FeedInkPrimary,
+                    activeTrackColor = FeedInkPrimary,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp)
+                    .height(26.dp)
+                    .testTag("video_seek_slider")
+            )
+        }
     }
 }
 

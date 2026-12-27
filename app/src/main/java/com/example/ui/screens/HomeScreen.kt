@@ -68,14 +68,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.videoFrameMillis
 import com.example.R
 import com.example.data.model.DurationFilter
 import com.example.data.model.DurationPreset
@@ -84,6 +81,7 @@ import com.example.data.model.LocalVideoItem
 import com.example.data.model.SortOrder
 import com.example.ui.components.CollectionPickerDialog
 import com.example.ui.components.DeleteConfirmDialog
+import com.example.ui.components.FeedPlayerPool
 import com.example.ui.components.FolderFilterSheet
 import com.example.ui.components.FolderPickerSheet
 import com.example.ui.components.MoreOptionsSheet
@@ -232,39 +230,13 @@ fun HomeScreen(
                 val feedSizeLatest by rememberUpdatedState(uiState.feedVideos.size)
 
                 var userPaused by remember { mutableStateOf(false) }
-                var playbackError by remember { mutableStateOf(false) }
-                var firstFrameRendered by remember { mutableStateOf(false) }
-                var activeTotalDurationMs by remember { mutableLongStateOf(0L) }
-                var loadedVideoUri by remember { mutableStateOf<String?>(null) }
 
-                // Single shared ExoPlayer across the entire Home feed (at most 1 hardware decoder at a time)
-                val sharedPlayer = remember(context) {
-                    val renderersFactory = DefaultRenderersFactory(context)
-                        .setEnableDecoderFallback(true)
-                    val loadControl = DefaultLoadControl.Builder()
-                        .setBufferDurationsMs(
-                            /* minBufferMs = */ 2_000,
-                            /* maxBufferMs = */ 8_000,
-                            /* bufferForPlaybackMs = */ 500,
-                            /* bufferForPlaybackAfterRebufferMs = */ 1_000
-                        )
-                        .setBackBuffer(0, false)
-                        .build()
-                    ExoPlayer.Builder(context, renderersFactory)
-                        .setLoadControl(loadControl)
-                        .build()
-                }
-
-                DisposableEffect(sharedPlayer) {
-                    val listener = object : Player.Listener {
-                        override fun onRenderedFirstFrame() {
-                            firstFrameRendered = true
-                        }
-
-                        override fun onPlaybackStateChanged(state: Int) {
-                            if (state == Player.STATE_READY && sharedPlayer.duration > 0L) {
-                                activeTotalDurationMs = sharedPlayer.duration
-                            } else if (state == Player.STATE_ENDED && !isLoopingLatest && autoScrollLatest) {
+                // Bounded 3-slot ExoPlayer pool (active + 1 above + 1 below) with automatic decoder fallback
+                val playerPool = remember(context) {
+                    FeedPlayerPool(
+                        context = context,
+                        onActiveVideoEnded = {
+                            if (!isLoopingLatest && autoScrollLatest) {
                                 currentVideoUriLatest?.let { onSaveVideoPosition(it, 0L) }
                                 val nextPage = currentPageLatest + 1
                                 if (nextPage < feedSizeLatest) {
@@ -274,69 +246,66 @@ fun HomeScreen(
                                 }
                             }
                         }
+                    )
+                }
 
-                        override fun onPlayerError(error: PlaybackException) {
-                            playbackError = true
-                            firstFrameRendered = false
-                        }
-                    }
-                    sharedPlayer.addListener(listener)
+                DisposableEffect(playerPool) {
                     onDispose {
-                        // Persist exact timestamp of the active video when leaving Home (e.g. to Account)
-                        val activeUri = currentVideoUriLatest
-                        val finalPos = runCatching { sharedPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
-                        if (activeUri != null && loadedVideoUri == activeUri && finalPos > 0L) {
-                            onSaveVideoPosition(activeUri, finalPos)
-                        }
-                        sharedPlayer.removeListener(listener)
-                        sharedPlayer.release()
+                        // Persist exact timestamp of active video when leaving Home (e.g. to Account)
+                        playerPool.releaseAll(onSaveVideoPosition)
                     }
                 }
 
-                // Switch media item cleanly when page settles; reset previous video to 0:00
-                LaunchedEffect(currentVideo?.uriString) {
-                    val video = currentVideo ?: return@LaunchedEffect
-                    val previousUri = loadedVideoUri
-                    if (previousUri != null && previousUri != video.uriString) {
-                        onSaveVideoPosition(previousUri, 0L)
+                // Maintain radius-1 ExoPlayer slots and reset previous scrolled-away video to 0:00
+                LaunchedEffect(activePageIndex, uiState.feedVideos) {
+                    val active = uiState.feedVideos.getOrNull(activePageIndex) ?: return@LaunchedEffect
+                    val neighbors = buildList {
+                        uiState.feedVideos.getOrNull(activePageIndex - 1)?.let(::add)
+                        uiState.feedVideos.getOrNull(activePageIndex + 1)?.let(::add)
                     }
-                    if (loadedVideoUri != video.uriString) {
-                        val resumeMs = getSavedVideoPosition(video.uriString).coerceAtLeast(0L)
-                        loadedVideoUri = video.uriString
-                        userPaused = false
-                        playbackError = false
-                        firstFrameRendered = false
-                        activePositionMs = resumeMs
-                        activeTotalDurationMs = video.durationMs
-                        sharedPlayer.setMediaItem(MediaItem.fromUri(video.uri))
-                        if (resumeMs > 0L) {
-                            sharedPlayer.seekTo(resumeMs)
-                        }
-                        sharedPlayer.prepare()
-                        sharedPlayer.playWhenReady = true
+                    val resumeMs = getSavedVideoPosition(active.uriString).coerceAtLeast(0L)
+                    userPaused = false
+                    activePositionMs = resumeMs
+                    playerPool.updateWindow(
+                        activeVideo = active,
+                        neighbors = neighbors,
+                        resumePositionMs = resumeMs,
+                        userPaused = false,
+                        isMuted = uiState.isMuted,
+                        isLooping = uiState.isLooping,
+                        playbackSpeed = uiState.playbackSpeed,
+                        onResetVideoPosition = { prevUri -> onSaveVideoPosition(prevUri, 0L) }
+                    )
+
+                    // Lightweight thumbnail prefetch for outer radius 2-3 (zero hardware decoder usage)
+                    val imageLoader = context.imageLoader
+                    for (offset in listOf(-3, -2, -1, 1, 2, 3)) {
+                        val target = uiState.feedVideos.getOrNull(activePageIndex + offset) ?: continue
+                        val req = ImageRequest.Builder(context)
+                            .data(target.uri)
+                            .videoFrameMillis(0L)
+                            .size(1080)
+                            .build()
+                        imageLoader.enqueue(req)
                     }
                 }
 
-                // Keep player audio/loop/speed/playState synchronized
-                LaunchedEffect(uiState.isMuted) {
-                    sharedPlayer.volume = if (uiState.isMuted) 0f else 1f
-                }
-                LaunchedEffect(uiState.isLooping) {
-                    sharedPlayer.repeatMode = if (uiState.isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                }
-                LaunchedEffect(uiState.playbackSpeed) {
-                    sharedPlayer.setPlaybackSpeed(uiState.playbackSpeed)
-                }
-                LaunchedEffect(userPaused) {
-                    sharedPlayer.playWhenReady = !userPaused
+                // Keep active player & prepared neighbors synchronized with audio/loop/speed/playState
+                LaunchedEffect(userPaused, uiState.isMuted, uiState.isLooping, uiState.playbackSpeed) {
+                    playerPool.syncActiveControls(
+                        userPaused = userPaused,
+                        isMuted = uiState.isMuted,
+                        isLooping = uiState.isLooping,
+                        playbackSpeed = uiState.playbackSpeed
+                    )
                 }
 
                 // Pause/resume gracefully with app lifecycle
-                DisposableEffect(lifecycleOwner, sharedPlayer) {
+                DisposableEffect(lifecycleOwner, playerPool) {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
-                            Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> sharedPlayer.pause()
-                            Lifecycle.Event.ON_RESUME -> if (!userPaused) sharedPlayer.play()
+                            Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> playerPool.pauseActive()
+                            Lifecycle.Event.ON_RESUME -> playerPool.resumeActiveIfAllowed(userPaused)
                             else -> Unit
                         }
                     }
@@ -345,15 +314,12 @@ fun HomeScreen(
                 }
 
                 // Track playback position periodically for scrub bar and Account resume
-                LaunchedEffect(sharedPlayer, currentVideoUri) {
+                LaunchedEffect(playerPool, currentVideoUri) {
                     while (currentVideoUri != null) {
-                        if (loadedVideoUri == currentVideoUri) {
-                            val pos = runCatching { sharedPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+                        if (playerPool.getActiveUri() == currentVideoUri) {
+                            val pos = playerPool.getActivePositionMs()
                             activePositionMs = pos
                             onSaveVideoPosition(currentVideoUri, pos)
-                            if (sharedPlayer.duration > 0L) {
-                                activeTotalDurationMs = sharedPlayer.duration
-                            }
                         }
                         delay(200L)
                     }
@@ -365,10 +331,8 @@ fun HomeScreen(
                     if (uiState.feedResetToken != handledResetToken) {
                         handledResetToken = uiState.feedResetToken
                         activePositionMs = 0L
-                        if (currentVideoUri != null) {
-                            sharedPlayer.seekTo(0L)
-                            onSaveVideoPosition(currentVideoUri, 0L)
-                        }
+                        playerPool.seekActiveTo(0L)
+                        currentVideoUri?.let { onSaveVideoPosition(it, 0L) }
                         if (uiState.feedVideos.isNotEmpty() && pagerState.currentPage != 0) {
                             pagerState.scrollToPage(0)
                         }
@@ -401,29 +365,29 @@ fun HomeScreen(
 
                 VerticalPager(
                     state = pagerState,
-                    beyondViewportPageCount = 1,
+                    beyondViewportPageCount = 2,
                     key = { index -> uiState.feedVideos.getOrNull(index)?.uriString ?: index },
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("home_video_pager")
                 ) { page ->
                     val video = uiState.feedVideos.getOrNull(page) ?: return@VerticalPager
-                    val isCurrent = activePageIndex == page && loadedVideoUri == video.uriString
+                    val isCurrent = activePageIndex == page
+                    val slotPlayer = playerPool.getPlayer(video.uriString)
+                    val slotState = playerPool.getState(video.uriString)
                     VideoPlayerPage(
                         video = video,
-                        sharedPlayer = sharedPlayer,
+                        player = slotPlayer,
+                        slotState = slotState,
                         isActive = isCurrent,
                         userPaused = if (isCurrent) userPaused else false,
                         currentPositionMs = if (isCurrent) activePositionMs else 0L,
-                        totalDurationMs = if (isCurrent) activeTotalDurationMs else video.durationMs,
-                        firstFrameRendered = isCurrent && firstFrameRendered,
-                        playbackError = isCurrent && playbackError,
                         isMuted = uiState.isMuted,
                         playbackSpeed = uiState.playbackSpeed,
                         keepScreenOnEnabled = uiState.settings.keepScreenOn,
                         onTogglePause = { userPaused = !userPaused },
                         onSeekTo = { targetMs ->
-                            sharedPlayer.seekTo(targetMs)
+                            playerPool.seekActiveTo(targetMs)
                             activePositionMs = targetMs
                             onSaveVideoPosition(video.uriString, targetMs)
                         },
