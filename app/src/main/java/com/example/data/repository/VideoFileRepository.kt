@@ -538,7 +538,7 @@ class VideoFileRepository(private val context: Context) {
             }
 
             val baseName = video.displayTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)
-            val fileName = "MonoReel_${baseName}_${System.currentTimeMillis()}.jpg"
+            val fileName = "MDReel_${baseName}_${System.currentTimeMillis()}.jpg"
 
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -547,7 +547,7 @@ class VideoFileRepository(private val context: Context) {
                         put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                         put(
                             MediaStore.Images.Media.RELATIVE_PATH,
-                            "${Environment.DIRECTORY_PICTURES}/MonoReel"
+                            "${Environment.DIRECTORY_PICTURES}/MDReel"
                         )
                         put(MediaStore.Images.Media.IS_PENDING, 1)
                     }
@@ -563,11 +563,11 @@ class VideoFileRepository(private val context: Context) {
                     values.clear()
                     values.put(MediaStore.Images.Media.IS_PENDING, 0)
                     context.contentResolver.update(imageUri, values, null, null)
-                    "Pictures/MonoReel/$fileName"
+                    "Pictures/MDReel/$fileName"
                 } else {
                     val dir = File(
                         context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
-                        "MonoReel"
+                        "MDReel"
                     ).apply { mkdirs() }
                     val outFile = File(dir, fileName)
                     FileOutputStream(outFile).use { out ->

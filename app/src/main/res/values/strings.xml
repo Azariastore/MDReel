@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MonoReel</string>
+    <string name="app_name">MDReel</string>
     <string name="nav_home">Home</string>
     <string name="nav_account">Account</string>
     <string name="tab_all">All</string>
@@ -16,6 +16,6 @@
     <string name="action_copy">Salin</string>
     <string name="action_move">Pindah</string>
     <string name="action_settings">Pengaturan</string>
-    <string name="cd_app_avatar">Avatar profil lokal MonoReel</string>
+    <string name="cd_app_avatar">Avatar profil lokal MDReel</string>
     <string name="cd_empty_illustration">Ilustrasi folder video kosong</string>
 </resources>

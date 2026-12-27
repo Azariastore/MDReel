@@ -72,22 +72,22 @@ jobs:
           SUFFIX="${VERSION_TAG:-build-${{ github.run_number }}}"
           APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
           AAB_SRC=$(ls app/build/outputs/bundle/release/*.aab | head -n 1)
-          cp "$APK_SRC" "dist/MonoReel-${SUFFIX}.apk"
-          cp "$AAB_SRC" "dist/MonoReel-${SUFFIX}.aab"
+          cp "$APK_SRC" "dist/MDReel-${SUFFIX}.apk"
+          cp "$AAB_SRC" "dist/MDReel-${SUFFIX}.aab"
           echo "release_tag=$VERSION_TAG" >> "$GITHUB_OUTPUT"
           ls -lh dist
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MonoReel-release-apk
+          name: MDReel-release-apk
           path: dist/*.apk
           retention-days: 30
 
       - name: Upload AAB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MonoReel-release-aab
+          name: MDReel-release-aab
           path: dist/*.aab
           retention-days: 30
 
@@ -96,7 +96,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.outputs.release_tag }}
-          name: MonoReel ${{ steps.outputs.release_tag }}
+          name: MDReel ${{ steps.outputs.release_tag }}
           generate_release_notes: true
           files: |
             dist/*.apk

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "MonoReel"
+rootProject.name = "MDReel"
 
 include(":app")

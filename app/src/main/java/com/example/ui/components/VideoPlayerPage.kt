@@ -177,36 +177,29 @@ fun VideoPlayerPage(
                 }
             }
     ) {
-        val screenAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else 9f / 16f
+        val screenAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else 9f / 20f
 
-        // Fill the entire edge-to-edge phone screen (under status bar & bottom nav) when video matches phone aspect
-        val shouldFillScreen = effectiveAspectRatio != null &&
-            (effectiveAspectRatio / screenAspect) in 0.78f..1.28f
-
-        val mediaFrameModifier = when {
-            shouldFillScreen -> Modifier.fillMaxSize()
-            effectiveAspectRatio != null -> {
-                if (effectiveAspectRatio > screenAspect) {
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(effectiveAspectRatio)
-                        .align(Alignment.Center)
-                } else {
-                    Modifier
-                        .fillMaxHeight()
-                        .aspectRatio(effectiveAspectRatio, matchHeightConstraintsFirst = true)
-                        .align(Alignment.Center)
-                }
+        // Never crop any video: videos matching the phone's screen ratio (e.g. 9:20 on a 9:20 phone)
+        // naturally fill the entire edge-to-edge screen behind both status bar & transparent navbar,
+        // while 9:16, 1:1, and 16:9 stay centered and completely uncropped on a black canvas.
+        val mediaFrameModifier = if (effectiveAspectRatio != null) {
+            if (effectiveAspectRatio > screenAspect) {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(effectiveAspectRatio)
+                    .align(Alignment.Center)
+            } else {
+                Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(effectiveAspectRatio, matchHeightConstraintsFirst = true)
+                    .align(Alignment.Center)
             }
-            else -> Modifier.fillMaxSize()
+        } else {
+            Modifier.fillMaxSize()
         }
 
-        val resizeMode = if (shouldFillScreen) {
-            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-        } else {
-            AspectRatioFrameLayout.RESIZE_MODE_FIT
-        }
-        val imageScale = if (shouldFillScreen) ContentScale.Crop else ContentScale.Fit
+        val resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        val imageScale = ContentScale.Fit
 
         // Both PlayerView and thumbnail share the EXACT same locked container bounds -> zero glitch/stretch!
         Box(modifier = mediaFrameModifier) {
